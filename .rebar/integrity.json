@@ -1,0 +1,208 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-07-20T21:50:09.690676Z",
+  "generated_by": "rebar init",
+  "repo_id": "4a815c56-64e1-479e-a441-b9e5d8aa8784",
+  "checksums": {
+    "contracts": {},
+    "enforcement": {},
+    "tests": {
+      "lib/fixtures/keycloak_token_manager_test.go": {
+        "sha256": "a46e945dee011dc2253270760db6f3942cd07a7ad9518a8b101c22f6f41db238",
+        "role": "tester",
+        "role_hmac": "2796e6cd3811cf9c8bb963ec1767beb4b62dd1f07ff3c45918becdca66a71e29",
+        "modified_at": "2026-07-20T21:50:09.671661Z",
+        "assertion_count": 6
+      },
+      "lib/flattening/flatten_test.go": {
+        "sha256": "75eca6e82de4a9a166c5c62d7945ae13537f004c09e9f17d01cb57e9905436ea",
+        "role": "tester",
+        "role_hmac": "5ff3a8463ed7d639c9122e9ff978df76fc50f888799b5972e7d6ea14c83205bf",
+        "modified_at": "2026-07-20T21:50:09.672177Z",
+        "assertion_count": 23
+      },
+      "lib/identifier/attribute_test.go": {
+        "sha256": "022e29d9fe4763a23782cc59c6e2d2d00a62842b28b40021ac6045e31fdc5bbe",
+        "role": "tester",
+        "role_hmac": "668e24a0a488272a45d2ef27884a51ef0c4b3d690e3ea130333fac1e30cd02bd",
+        "modified_at": "2026-07-20T21:50:09.672835Z",
+        "assertion_count": 0
+      },
+      "lib/identifier/obligation_test.go": {
+        "sha256": "794feae59a47e4ed3cdb70315b5124f11818624a990e8e009c359ff9f8658381",
+        "role": "tester",
+        "role_hmac": "361347b5da2310bef7488698a43d8c5ac3d4bf621a3858794d3a785b5f788ac6",
+        "modified_at": "2026-07-20T21:50:09.673353Z",
+        "assertion_count": 0
+      },
+      "lib/identifier/policyidentifier_test.go": {
+        "sha256": "81bd58d784cb7a5a03ff792bef49d47a401eab3507ec0291177b68806893e069",
+        "role": "tester",
+        "role_hmac": "010735a9d49631e2a38fb8cc3235edbbadf643f1767ce21d22e95bc655949bd1",
+        "modified_at": "2026-07-20T21:50:09.674002Z",
+        "assertion_count": 0
+      },
+      "lib/identifier/registered_resource_value_test.go": {
+        "sha256": "e395f2a82f1d1ce2440b2fa3532e2e347d76481f6b0717f8603bd89ea867c6db",
+        "role": "tester",
+        "role_hmac": "6a24fe1e16023a63715bf20b41bbcc36b755b6c15212196ed877e0fa8cd151e8",
+        "modified_at": "2026-07-20T21:50:09.674585Z",
+        "assertion_count": 0
+      },
+      "lib/identifier/resource_mapping_group_test.go": {
+        "sha256": "8f5d4434f054af01ef550fb2baab8f9011289edb2eff98318a860a76cff32a52",
+        "role": "tester",
+        "role_hmac": "b90c6bfcafb0789a3866739e677d2350bc8536f2234e93b745696b9471806dad",
+        "modified_at": "2026-07-20T21:50:09.675238Z",
+        "assertion_count": 0
+      },
+      "lib/identifier/validation_test.go": {
+        "sha256": "35c21dfa6d468ca338faebd966b566e9561c0cb715e92369a5b061dced4460d5",
+        "role": "tester",
+        "role_hmac": "12afa9df50d6b88c137695f4462f98cc545239c19eebe24a50acee8c3f898dff",
+        "modified_at": "2026-07-20T21:50:09.67571Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/aes_gcm_test.go": {
+        "sha256": "aa2156e5e89011b341636d22c6607b8026dd47fb845c8b5914d063c0d353d5c3",
+        "role": "tester",
+        "role_hmac": "b7da7d3a4cd7754a5ad87ff22421fc1f119ebd5c5069ec2de6984acb44bc19a1",
+        "modified_at": "2026-07-20T21:50:09.676221Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/asym_encrypt_decrypt_test.go": {
+        "sha256": "02ec8bdb34dd26d44c3af7f1b48d96854fc6ef62d13458a65bb992fcf5792083",
+        "role": "tester",
+        "role_hmac": "9c649bcbfb4cba039a4961878d72e7b351c1b24b252017fe83cfc9cafd9878c3",
+        "modified_at": "2026-07-20T21:50:09.67678Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/asym_encryption_test.go": {
+        "sha256": "8947bd5975995e2e9f384b46d4389d97a0b037d5f25e867b4c8986efca9bf879",
+        "role": "tester",
+        "role_hmac": "869e88a8b307cacde6edc6dcfbb85ab0651c282ff66689b83727a9bbf520ca0d",
+        "modified_at": "2026-07-20T21:50:09.67758Z",
+        "assertion_count": 7
+      },
+      "lib/ocrypto/benchmark_test.go": {
+        "sha256": "0734a80a2becda4fa75e8c4cf9175e3ec8d5e72fe3ebcd7474b57aeacf1e85ec",
+        "role": "tester",
+        "role_hmac": "47b0b7081da97937acee43603dfc70318f3b677349d20812aa853f1b7c40cb78",
+        "modified_at": "2026-07-20T21:50:09.677905Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/crypto_utils_test.go": {
+        "sha256": "aea7def54bf2fcd2b37bb6c23920f0eb0817dcf83cc732c793481ea085fa6a41",
+        "role": "tester",
+        "role_hmac": "f2784240bacdb8e6177693b05c4f43a3f1ee63a29d7f083e631664400547c2ef",
+        "modified_at": "2026-07-20T21:50:09.678686Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/ec_decrypt_compressed_test.go": {
+        "sha256": "45dec557826636867082bd09814358adef49c22305f68b42c775701eb95f453c",
+        "role": "tester",
+        "role_hmac": "912d860f0a266af07905a02b65f9cc532e5931ae1d5406e315a0fc05a4528b0b",
+        "modified_at": "2026-07-20T21:50:09.678952Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/ec_key_pair_test.go": {
+        "sha256": "e114a9217579ac210c62a66b1462b1a957c3b4a0340b3d459b886e8ad4976a65",
+        "role": "tester",
+        "role_hmac": "26121757aadfa6a5077b2b4ed2636153129f2e940817cf77b50a0c28356e7ef3",
+        "modified_at": "2026-07-20T21:50:09.679269Z",
+        "assertion_count": 1
+      },
+      "lib/ocrypto/fuzz_test.go": {
+        "sha256": "6b9b802ce285689087c6368c92bb7a891fde3fa14f997e763bcc1890ea9b3559",
+        "role": "tester",
+        "role_hmac": "f68834b0c27f4e952b5f0466dfc6dfd3b591c293ab3c3a12773ad47f8203e9ac",
+        "modified_at": "2026-07-20T21:50:09.679551Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/hybrid_common_test.go": {
+        "sha256": "fd8adbfca13fd35aef38cf9ece75604d61646109dc83d29ff387b93e64e36e7f",
+        "role": "tester",
+        "role_hmac": "dfed29942fb148443d4f9f166edfc22c494d101ebf45841f510ea75b7db99805",
+        "modified_at": "2026-07-20T21:50:09.679712Z",
+        "assertion_count": 2
+      },
+      "lib/ocrypto/hybrid_conformance_test.go": {
+        "sha256": "aeacb0f9e3d7fdce0ca17ea96019124ef7cc1668471be32e85f4b20b873a5501",
+        "role": "tester",
+        "role_hmac": "87850a6bb9d713d6c9dedf5609efd835aab4fc111003b00696984bfe782ca7ae",
+        "modified_at": "2026-07-20T21:50:09.679913Z",
+        "assertion_count": 17
+      },
+      "lib/ocrypto/hybrid_nist_test.go": {
+        "sha256": "0c5678cc706a3670cc4ee346f1568f9fb808e3c144f67ff4d87da8219de8f214",
+        "role": "tester",
+        "role_hmac": "be416d6cfefe2d0d617c0c119c1dafb18ac1cd7afeb2fccf3379a41eb331d9f6",
+        "modified_at": "2026-07-20T21:50:09.680509Z",
+        "assertion_count": 31
+      },
+      "lib/ocrypto/key_material_test.go": {
+        "sha256": "92f7323e1287169ca9524300363078309a9737d7160c80465b8c8884b9fadb77",
+        "role": "tester",
+        "role_hmac": "263c84d6b576598dfc7302a66f5f7c538e1789ddeb019f873e7a1b3424ed0cf3",
+        "modified_at": "2026-07-20T21:50:09.680863Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/mlkem_test.go": {
+        "sha256": "82dfbced9e33cb4559fcdb1681e902317b184919fbf0fc5aecb9d7dd7d31d9be",
+        "role": "tester",
+        "role_hmac": "95b00e87bd926d451e7e73b6a33df7145b8774bcd119f846b0985d7d4265defe",
+        "modified_at": "2026-07-20T21:50:09.681098Z",
+        "assertion_count": 37
+      },
+      "lib/ocrypto/pq_asn1_test.go": {
+        "sha256": "67020b0dd0123921058a10db1954077acfb2e8b25fda405c3e456038b2c72a05",
+        "role": "tester",
+        "role_hmac": "7043d5b6a33bb9908be048f42806f1f1d94b003cd1eb3b87af5fc538b03dd797",
+        "modified_at": "2026-07-20T21:50:09.681616Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/protected_key_test.go": {
+        "sha256": "17034b157f622112a5eca20c300a1ebeffd0d25a11b0ba84422bedd8d15b2632",
+        "role": "tester",
+        "role_hmac": "d9cd768c0b9960accc52f108204cac9d8256280c6dc9c3f42bdf1b6d6306becf",
+        "modified_at": "2026-07-20T21:50:09.681848Z",
+        "assertion_count": 15
+      },
+      "lib/ocrypto/rsa_key_pair_test.go": {
+        "sha256": "de581f130d7fbee2bc91897dc556a5dc9a69f1f4621db0c29036f48a8720a5d2",
+        "role": "tester",
+        "role_hmac": "443dae6757e184529c127d080211fc0c0017539b6451e8acfc3b5b89ef20c1c1",
+        "modified_at": "2026-07-20T21:50:09.682177Z",
+        "assertion_count": 0
+      },
+      "lib/ocrypto/xwing_test.go": {
+        "sha256": "df52eb495c1de927847b42615c76a728d56465d850028ae5c6e92fe5b2a93ded",
+        "role": "tester",
+        "role_hmac": "e6c6f498173edc370d6ca1fedd77b67774e505a3b37304b97c556db4fa944980",
+        "modified_at": "2026-07-20T21:50:09.682539Z",
+        "assertion_count": 22
+      },
+      "test/integration/oauth/oauth_test.go": {
+        "sha256": "2bdce7673a95359ca7fd1bc859ec3e67072951a928cb18851e8c0589c76fc654",
+        "role": "tester",
+        "role_hmac": "31509a043bf7db524018f834091d3364cc5a0b38b05e2e107c3a301692ed0b67",
+        "modified_at": "2026-07-20T21:50:09.670417Z",
+        "assertion_count": 0
+      }
+    }
+  },
+  "ratchets": {
+    "contract_count": {
+      "min": 0,
+      "current": 0
+    },
+    "test_file_count": {
+      "min": 26,
+      "current": 26
+    },
+    "total_assertions": {
+      "min": 161,
+      "current": 161
+    }
+  }
+}

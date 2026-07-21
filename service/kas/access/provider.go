@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -33,6 +34,16 @@ type Provider struct {
 	KASConfig
 	securityConfig *config.SecurityConfig
 	trace.Tracer
+
+	// Attestable PDP PoC (CONTRACT:C1-LOGGING-KEY-MANAGER, D1-KAS-RECEIPT).
+	// ReceiptSigningKey signs decision receipts; ReceiptSigningKeyID is its
+	// published thumbprint. ReceiptLog is the per-KAS-instance append-only
+	// hash-chained log that produces the injected receipts. For PoC scope the
+	// signing key is generated fresh at startup and not persisted; production
+	// requires persistent, rotatable key storage.
+	ReceiptSigningKey   *ecdsa.PrivateKey
+	ReceiptSigningKeyID string
+	ReceiptLog          *trust.LoggingKeyManager
 }
 
 type KASConfig struct {

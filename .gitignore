@@ -92,3 +92,18 @@ otdfctl/*.tdf
 # Ignore go.cache
 otdfctl/.gocache
 # =========================
+
+# REBAR integrity secrets
+.rebar/salt
+.rebar/keys/
+# ASK runtime artifacts
+agents/*/inbox/
+agents/*/outbox/
+agents/*/.pid
+agents/*/.last-stderr
+agents/*/.progress
+agents/*/.session-id
+agents/*/memory.log.md
+shared/messages/events.jsonl
+agents/
+.mcp.json

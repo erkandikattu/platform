@@ -2,6 +2,11 @@ package kas
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"log/slog"
 	"net"
@@ -12,6 +17,7 @@ import (
 	"github.com/opentdf/platform/lib/ocrypto"
 	kaspb "github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
+	"github.com/opentdf/platform/service/internal/hashchain"
 	"github.com/opentdf/platform/service/internal/security"
 	"github.com/opentdf/platform/service/kas/access"
 	"github.com/opentdf/platform/service/logger"
@@ -19,6 +25,7 @@ import (
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/pkg/serviceregistry"
 	"github.com/opentdf/platform/service/trust"
+	"github.com/opentdf/platform/service/wellknownconfiguration"
 )
 
 func OnConfigUpdate(p *access.Provider) serviceregistry.OnConfigUpdateHook {
@@ -64,6 +71,14 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 
 				var kmgrs []string
 
+				// Attestable PDP PoC: generate the ECDSA P-256 receipt signing
+				// key (CONTRACT:C1-LOGGING-KEY-MANAGER / D1-KAS-RECEIPT). Fresh
+				// per startup, not persisted (PoC scope). A failure here is
+				// non-fatal: receipts are simply not produced.
+				receiptSigningKey, receiptSigningKeyID := setupReceiptSigningKey(srp.Logger)
+				p.ReceiptSigningKey = receiptSigningKey
+				p.ReceiptSigningKeyID = receiptSigningKeyID
+
 				if kasCfg.Preview.KeyManagement {
 					srp.Logger.Info("preview feature: key management is enabled")
 
@@ -93,6 +108,15 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// Explicitly set the default manager for session key generation.
 					// This should be configurable, e.g., defaulting to BasicManager or an HSM if available.
 					p.KeyDelegator.SetDefaultMode(security.BasicManagerName, "", nil) // Example: default to BasicManager
+
+					// Attestable PDP PoC: in the key-management (lazy multi-manager)
+					// path the receipt log is constructed as a log host. Receipts
+					// are still produced from the rewrap handler via ReceiptLog;
+					// per-manager Decrypt/DeriveKey interception is deferred here
+					// (see CONTRACT-C1-LOGGING-KEY-MANAGER "Future evolution").
+					if receiptSigningKey != nil {
+						p.ReceiptLog = trust.NewLoggingKeyManager(nil, receiptSigningKey, receiptSigningKeyID, srp.Logger)
+					}
 				} else {
 					// Set up both the legacy CryptoProvider and the new SecurityProvider
 					kasCfg.UpgradeMapToKeyring(srp.OTDF.CryptoProvider)
@@ -101,8 +125,21 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					inProcessService := initSecurityProviderAdapter(p.CryptoProvider, kasCfg, srp.Logger) //nolint:staticcheck // Legacy field retained during migration.
 
 					p.KeyDelegator = trust.NewDelegatingKeyService(inProcessService, srp.Logger, nil)
+
+					// Attestable PDP PoC: wrap the in-process manager with the
+					// LoggingKeyManager so rewrap-path Decrypt/DeriveKey calls are
+					// intercepted and the same instance hosts the receipt log
+					// (CONTRACT:C1-LOGGING-KEY-MANAGER). When no signing key is
+					// available, fall back to the unwrapped manager so KAS still
+					// serves rewraps (without receipts).
+					var registeredManager trust.KeyManager = inProcessService
+					if receiptSigningKey != nil {
+						logged := trust.NewLoggingKeyManager(inProcessService, receiptSigningKey, receiptSigningKeyID, srp.Logger)
+						p.ReceiptLog = logged
+						registeredManager = logged
+					}
 					p.KeyDelegator.RegisterKeyManagerCtxWithAlgorithms(inProcessService.Name(), func(_ context.Context, _ *trust.KeyManagerFactoryOptions) (trust.KeyManager, error) {
-						return inProcessService, nil
+						return registeredManager, nil
 					}, security.InProcessSupportedAlgorithms)
 					// Set default for non-key-management mode
 					p.KeyDelegator.SetDefaultMode(inProcessService.Name(), "", nil)
@@ -122,9 +159,68 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					srp.Logger.Error("failed to register kas readiness check", slog.String("error", err.Error()))
 				}
 
+				// Attestable PDP PoC: publish the receipt signing public key so
+				// clients can fetch it from GET /.well-known/opentdf-configuration
+				// and verify receipts offline (CONTRACT:D1-KAS-RECEIPT).
+				publishReceiptSigningKey(receiptSigningKey, receiptSigningKeyID, srp.Logger)
+
 				return p, nil
 			},
 		},
+	}
+}
+
+// setupReceiptSigningKey generates the ECDSA P-256 key used to sign decision
+// receipts and computes its published key ID (SHA-256 thumbprint of the DER
+// SubjectPublicKeyInfo, base64url). For PoC scope the key is generated fresh at
+// every KAS startup and never persisted; production requires persistent,
+// rotatable storage. On failure it returns (nil, "") and logs a warning so KAS
+// continues to serve rewraps without receipts.
+func setupReceiptSigningKey(l *logger.Logger) (*ecdsa.PrivateKey, string) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		if l != nil {
+			l.Warn("attestable pdp: failed to generate receipt signing key; receipts disabled", slog.Any("error", err))
+		}
+		return nil, ""
+	}
+	kid, err := hashchain.KeyThumbprint(&key.PublicKey)
+	if err != nil {
+		if l != nil {
+			l.Warn("attestable pdp: failed to compute receipt key id; receipts disabled", slog.Any("error", err))
+		}
+		return nil, ""
+	}
+	return key, kid
+}
+
+// publishReceiptSigningKey registers the receipt signing public key under the
+// "kas" well-known namespace so SDK clients can fetch it and verify receipts
+// offline. A registration failure (e.g. namespace already registered) is
+// non-fatal and only logged.
+func publishReceiptSigningKey(key *ecdsa.PrivateKey, kid string, l *logger.Logger) {
+	if key == nil {
+		return
+	}
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		if l != nil {
+			l.Warn("attestable pdp: failed to marshal receipt public key", slog.Any("error", err))
+		}
+		return
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	cfg := map[string]any{
+		"receipt_signing_key": map[string]any{
+			"kid":            kid,
+			"alg":            "ES256",
+			"public_key_pem": string(pemBytes),
+		},
+	}
+	if err := wellknownconfiguration.RegisterConfiguration("kas", cfg); err != nil {
+		if l != nil {
+			l.Warn("attestable pdp: failed to publish receipt signing key to well-known", slog.Any("error", err))
+		}
 	}
 }
 

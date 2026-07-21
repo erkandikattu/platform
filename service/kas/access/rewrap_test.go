@@ -946,7 +946,7 @@ func TestCreateKAOMetadata(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := createKAOMetadata(tt.obligations)
+			result := createKAOMetadata(tt.obligations, "")
 
 			// Verify the result has the correct structure
 			require.NotNil(t, result)
@@ -1198,7 +1198,10 @@ func TestAddResultsToResponse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			response := &kaspb.RewrapResponse{}
-			addResultsToResponse(response, tt.input)
+			// ReceiptLog is nil here, so no receipt is attached and metadata
+			// contains only the obligations header (existing behavior).
+			p := &Provider{}
+			p.addResultsToResponse(context.Background(), response, tt.input, "", nil)
 
 			// Verify the number of policy responses
 			require.Len(t, response.GetResponses(), len(tt.expected.GetResponses()))

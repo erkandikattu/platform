@@ -29,6 +29,7 @@ import (
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/entity"
 	kaspb "github.com/opentdf/platform/protocol/go/kas"
+	"github.com/opentdf/platform/service/internal/hashchain"
 	"github.com/opentdf/platform/service/internal/security"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
@@ -47,6 +48,10 @@ const (
 	kPermitStatus                 = "permit"
 	additionalRewrapContextHeader = "X-Rewrap-Additional-Context"
 	requiredObligationsHeader     = "X-Required-Obligations"
+	// kasReceiptHeader is the metadata key carrying the signed decision receipt
+	// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0). Additive only —
+	// clients that ignore it are unaffected.
+	kasReceiptHeader = "X-KAS-Receipt"
 )
 
 var (
@@ -551,7 +556,7 @@ func failedKAORewrap(res map[string]kaoResult, kao *kaspb.UnsignedRewrapRequest_
 	}
 }
 
-func addResultsToResponse(response *kaspb.RewrapResponse, result policyKAOResults) {
+func (p *Provider) addResultsToResponse(ctx context.Context, response *kaspb.RewrapResponse, result policyKAOResults, entityID string, policyBodies map[string]string) {
 	for policyID, policyMap := range result {
 		policyResults := &kaspb.PolicyRewrapResult{
 			PolicyId: policyID,
@@ -561,6 +566,7 @@ func addResultsToResponse(response *kaspb.RewrapResponse, result policyKAOResult
 			kaoResult := &kaspb.KeyAccessRewrapResult{
 				KeyAccessObjectId: kaoID,
 			}
+			decision := hashchain.DecisionDeny
 			switch {
 			case kaoRes.Error != nil:
 				kaoResult.Status = kFailedStatus
@@ -568,15 +574,39 @@ func addResultsToResponse(response *kaspb.RewrapResponse, result policyKAOResult
 			case kaoRes.Encapped != nil:
 				kaoResult.Status = kPermitStatus
 				kaoResult.Result = &kaspb.KeyAccessRewrapResult_KasWrappedKey{KasWrappedKey: kaoRes.Encapped}
+				decision = hashchain.DecisionPermit
 			default:
 				kaoResult.Status = kFailedStatus
 				kaoResult.Result = &kaspb.KeyAccessRewrapResult_Error{Error: "kao not processed by kas"}
 			}
-			kaoResult.Metadata = createKAOMetadata(kaoRes.RequiredObligations)
+			// Attestable PDP PoC: produce a signed, hash-chained receipt for this
+			// per-KAO decision. The receipt binds the policy hash, entity, and
+			// permit/deny decision (CONTRACT:C1-LOGGING-KEY-MANAGER /
+			// D1-KAS-RECEIPT). Generation failures are non-fatal: the receipt is
+			// omitted and the rewrap result is unchanged.
+			policyHash := hashchain.HashBase64URL([]byte(policyBodies[policyID]))
+			receipt := p.generateReceipt(ctx, policyHash, entityID, decision)
+			kaoResult.Metadata = createKAOMetadata(kaoRes.RequiredObligations, receipt)
 			policyResults.Results = append(policyResults.Results, kaoResult)
 		}
 		response.Responses = append(response.Responses, policyResults)
 	}
+}
+
+// generateReceipt asks the receipt log to append and sign a decision receipt,
+// returning the base64 envelope to inject into the response metadata. It never
+// fails the rewrap: when attestation is unavailable or signing errors, it logs
+// and returns an empty string so the receipt is simply omitted.
+func (p *Provider) generateReceipt(ctx context.Context, policyHash, entityID, decision string) string {
+	if p.ReceiptLog == nil {
+		return ""
+	}
+	receipt, err := p.ReceiptLog.AppendReceipt(hashchain.OperationKASRewrap, policyHash, entityID, decision)
+	if err != nil {
+		p.Logger.WarnContext(ctx, "attestable pdp: failed to generate decision receipt", slog.Any("error", err))
+		return ""
+	}
+	return receipt
 }
 
 // Gets the only value in a singleton map, or an arbitrary value from a map with multiple values.
@@ -627,7 +657,15 @@ func (p *Provider) Rewrap(ctx context.Context, req *connect.Request[kaspb.Rewrap
 		p.Logger.WarnContext(ctx, "status 400, tdf3 rewrap failure", slog.Any("error", err))
 		return nil, err
 	}
-	addResultsToResponse(resp, results)
+	// Map policy id -> policy body so per-KAO receipts can bind the decision to
+	// the specific policy hash (Attestable PDP PoC).
+	policyBodies := make(map[string]string, len(body.GetRequests()))
+	for _, r := range body.GetRequests() {
+		if r.GetPolicy() != nil {
+			policyBodies[r.GetPolicy().GetId()] = r.GetPolicy().GetBody()
+		}
+	}
+	p.addResultsToResponse(ctx, resp, results, entityInfo.EntityID, policyBodies)
 
 	if isV1 {
 		if len(results) != 1 {
@@ -1129,7 +1167,7 @@ func failAllKaos(reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest, results 
 		]
       }
 */
-func createKAOMetadata(obligations []string) map[string]*structpb.Value {
+func createKAOMetadata(obligations []string, receipt string) map[string]*structpb.Value {
 	metadata := make(map[string]*structpb.Value)
 
 	values := make([]*structpb.Value, len(obligations))
@@ -1139,6 +1177,15 @@ func createKAOMetadata(obligations []string) map[string]*structpb.Value {
 	metadata[requiredObligationsHeader] = structpb.NewListValue(&structpb.ListValue{
 		Values: values,
 	})
+
+	// Attestable PDP PoC: attach the signed decision receipt when one was
+	// produced. Additive only — an empty receipt (e.g. attestation disabled or
+	// a non-fatal generation failure) omits the key entirely, preserving
+	// identical behavior for clients that ignore metadata
+	// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0).
+	if receipt != "" {
+		metadata[kasReceiptHeader] = structpb.NewStringValue(receipt)
+	}
 
 	return metadata
 }

@@ -56,7 +56,7 @@ Canonical JSON, keys in this order, no extra whitespace beyond Go's `encoding/js
 | `operation_type` | string | Only `KAS_REWRAP` in PoC 1. Enum is open for extension (DD4/DD5). |
 | `tdf_policy_hash` | string | `base64url(SHA-256(policy body))`. Producer hashes `req.GetPolicy().GetBody()`; verifier hashes the caller-supplied `tdfPolicyBody`. Both MUST hash the same bytes. |
 | `entity_id` | string | `sub` claim; MAY be empty if absent. |
-| `decision` | string | `PERMIT` or `DENY`. |
+| `decision` | string | `PERMIT`, `DENY`, or `INDETERMINATE`. `PERMIT`/`DENY` are genuine policy access decisions; `INDETERMINATE` records that KAS did not reach a policy decision for the KAO (internal error, malformed request, or a KAO that never reached policy evaluation) so a receipt never signs `DENY` for a non-denial. Value set is open for additive extension. |
 | `timestamp` | string | RFC3339, UTC. |
 | `log_sequence_number` | uint64 (JSON number) | Per-KAS-instance, starts at 0, strictly monotonic. |
 | `prev_entry_hash` | string | Empty string for the first entry; otherwise `ComputeReceiptHash(prev)`. |
@@ -147,3 +147,4 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 | Version | Date | Change | Migration |
 |---------|------|--------|-----------|
 | 1.0 | 2026-07-20 | Initial contract | — |
+| 1.0 | 2026-07-22 | Add `INDETERMINATE` to the `decision` enum (additive value; existing receipts/signatures unaffected) | none |

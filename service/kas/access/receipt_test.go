@@ -44,7 +44,8 @@ func sampleResults() policyKAOResults {
 	return policyKAOResults{
 		"policy-1": {
 			"kao-permit": kaoResult{ID: "kao-permit", Encapped: []byte("wrapped-key-bytes")},
-			"kao-deny":   kaoResult{ID: "kao-deny", Error: errors.New("forbidden")},
+			// Genuine policy denial (403) → attested as DENY.
+			"kao-deny": kaoResult{ID: "kao-deny", Error: err403("forbidden")},
 		},
 	}
 }
@@ -99,6 +100,39 @@ func TestReceiptInjectedAndVerifies(t *testing.T) {
 	// Wrong policy body is detected.
 	if _, err := otdf.VerifyKASReceipt(permitEnv, "different-policy", &key.PublicKey); !errors.Is(err, otdf.ErrReceiptPolicyMismatch) {
 		t.Fatalf("expected policy mismatch, got %v", err)
+	}
+}
+
+// A KAO that failed for a non-policy reason (internal error, malformed request,
+// or never processed) must NOT be signed as DENY — it is attested as
+// INDETERMINATE so the receipt never claims a policy denial that did not happen.
+func TestReceiptIndeterminateForNonPolicyFailure(t *testing.T) {
+	p, key := newReceiptProvider(t)
+	resp := &kaspb.RewrapResponse{}
+	policyBodies := map[string]string{"policy-1": testPolicyBody}
+
+	results := policyKAOResults{
+		"policy-1": {
+			// err400 is a request/tamper failure, not a policy decision.
+			"kao-badreq": kaoResult{ID: "kao-badreq", Error: err400("bad request")},
+			// err500 is an internal failure, not a policy decision.
+			"kao-internal": kaoResult{ID: "kao-internal", Error: err500("internal error")},
+			// No error and no wrapped key: never processed by KAS.
+			"kao-unprocessed": kaoResult{ID: "kao-unprocessed"},
+		},
+	}
+
+	p.addResultsToResponse(context.Background(), resp, results, "user@example.com", policyBodies)
+
+	for _, kaoID := range []string{"kao-badreq", "kao-internal", "kao-unprocessed"} {
+		env := extractReceipt(t, resp, kaoID)
+		r, err := otdf.VerifyKASReceipt(env, testPolicyBody, &key.PublicKey)
+		if err != nil {
+			t.Fatalf("%s receipt verify: %v", kaoID, err)
+		}
+		if r.Decision != hashchain.DecisionIndeterminate {
+			t.Fatalf("%s: expected INDETERMINATE, got %q", kaoID, r.Decision)
+		}
 	}
 }
 

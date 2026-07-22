@@ -25,7 +25,8 @@ import (
 var ErrNoInnerManager = errors.New("trust: logging key manager has no inner key manager")
 
 // receiptEnvelope is the value injected into the rewrap response metadata under
-// the X-KAS-Receipt key. See CONTRACT-D1-KAS-RECEIPT: the metadata string value
+// the X-KAS-Receipt key. See CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0:
+// the metadata string value
 // is base64(JSON(receiptEnvelope)), and the two inner fields are base64url.
 type receiptEnvelope struct {
 	Receipt   string `json:"receipt"`   // base64url(receipt_json)
@@ -42,7 +43,7 @@ type receiptEnvelope struct {
 //
 // The append-only log is an in-memory, mutex-protected slice. This is PoC scope
 // only; production requires a persistent append-only backend (see
-// CONTRACT-C1-LOGGING-KEY-MANAGER "Future evolution").
+// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0 "Future evolution").
 type LoggingKeyManager struct {
 	inner        KeyManager
 	signingKey   *ecdsa.PrivateKey

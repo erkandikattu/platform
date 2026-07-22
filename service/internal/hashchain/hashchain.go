@@ -12,7 +12,8 @@
 //
 // The hashing scheme is SHA-256 with base64url (no padding) encoding
 // everywhere; signatures are ECDSA P-256 over the SHA-256 digest, DER-encoded
-// and base64url-encoded. See CONTRACT-D1-KAS-RECEIPT for the wire schema.
+// and base64url-encoded. See CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+// for the wire schema.
 package hashchain
 
 import (
@@ -34,9 +35,16 @@ const (
 )
 
 // Decision values recorded in a receipt.
+//
+// PERMIT and DENY are genuine policy access decisions. INDETERMINATE records
+// that KAS did not reach a policy decision for the KAO (e.g. an internal error,
+// a malformed request, or a KAO that never reached policy evaluation); it exists
+// so a receipt never signs "DENY" for something that was not actually a policy
+// denial. The value set is open for additive extension (DD4/DD5).
 const (
-	DecisionPermit = "PERMIT"
-	DecisionDeny   = "DENY"
+	DecisionPermit        = "PERMIT"
+	DecisionDeny          = "DENY"
+	DecisionIndeterminate = "INDETERMINATE"
 )
 
 // Sentinel errors. Both are matchable with errors.Is.
@@ -52,7 +60,8 @@ var (
 // Receipt is the canonical, signed decision record. Field order here defines
 // the canonical JSON byte sequence that is hashed (for chaining) and signed —
 // changing the field order or JSON tags breaks every existing signature and
-// requires a major version bump of CONTRACT-D1-KAS-RECEIPT.
+// requires a major version bump of
+// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0.
 type Receipt struct {
 	OperationType     string `json:"operation_type"`
 	TDFPolicyHash     string `json:"tdf_policy_hash"`

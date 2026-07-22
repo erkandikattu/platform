@@ -1,3 +1,6 @@
+// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
+// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+
 package kas
 
 import (
@@ -72,7 +75,8 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 				var kmgrs []string
 
 				// Attestable PDP PoC: generate the ECDSA P-256 receipt signing
-				// key (CONTRACT:C1-LOGGING-KEY-MANAGER / D1-KAS-RECEIPT). Fresh
+				// key (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
+				// / CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0). Fresh
 				// per startup, not persisted (PoC scope). A failure here is
 				// non-fatal: receipts are simply not produced.
 				receiptSigningKey, receiptSigningKeyID := setupReceiptSigningKey(srp.Logger)
@@ -113,7 +117,8 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// path the receipt log is constructed as a log host. Receipts
 					// are still produced from the rewrap handler via ReceiptLog;
 					// per-manager Decrypt/DeriveKey interception is deferred here
-					// (see CONTRACT-C1-LOGGING-KEY-MANAGER "Future evolution").
+					// (see CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
+					// "Future evolution").
 					if receiptSigningKey != nil {
 						p.ReceiptLog = trust.NewLoggingKeyManager(nil, receiptSigningKey, receiptSigningKeyID, srp.Logger)
 					}
@@ -129,7 +134,8 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// Attestable PDP PoC: wrap the in-process manager with the
 					// LoggingKeyManager so rewrap-path Decrypt/DeriveKey calls are
 					// intercepted and the same instance hosts the receipt log
-					// (CONTRACT:C1-LOGGING-KEY-MANAGER). When no signing key is
+					// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0).
+					// When no signing key is
 					// available, fall back to the unwrapped manager so KAS still
 					// serves rewraps (without receipts).
 					var registeredManager trust.KeyManager = inProcessService
@@ -161,7 +167,8 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 
 				// Attestable PDP PoC: publish the receipt signing public key so
 				// clients can fetch it from GET /.well-known/opentdf-configuration
-				// and verify receipts offline (CONTRACT:D1-KAS-RECEIPT).
+				// and verify receipts offline
+				// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0).
 				publishReceiptSigningKey(receiptSigningKey, receiptSigningKeyID, srp.Logger)
 
 				return p, nil

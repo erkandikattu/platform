@@ -53,9 +53,10 @@ type Receipt struct {
 }
 
 const (
-    OperationKASRewrap = "KAS_REWRAP"
-    DecisionPermit     = "PERMIT"
-    DecisionDeny       = "DENY"
+    OperationKASRewrap    = "KAS_REWRAP"
+    DecisionPermit        = "PERMIT"
+    DecisionDeny          = "DENY"
+    DecisionIndeterminate = "INDETERMINATE" // KAS reached no policy decision (error / malformed / unprocessed)
 )
 
 // HashBase64URL returns base64url(SHA-256(data)) with no padding.
@@ -192,3 +193,4 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 | Version | Date | Change | Migration |
 |---------|------|--------|-----------|
 | 1.0 | 2026-07-20 | Initial contract | — |
+| 1.0 | 2026-07-22 | Add `DecisionIndeterminate` constant (additive; see [[CONTRACT-D1-KAS-RECEIPT]]) | none |

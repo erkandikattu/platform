@@ -30,7 +30,8 @@ var (
 )
 
 // KASReceipt mirrors the signed decision record defined by
-// CONTRACT-D1-KAS-RECEIPT. It is an SDK-local copy: the SDK deliberately does
+// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0. It is an SDK-local
+// copy: the SDK deliberately does
 // not import service internals (they live in a different module and are
 // internal-scoped), so the schema is kept in sync here by contract.
 type KASReceipt struct {

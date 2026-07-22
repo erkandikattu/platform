@@ -1,3 +1,6 @@
+// Implements: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+// Consumes:   CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
+
 package access
 
 import (
@@ -566,11 +569,19 @@ func (p *Provider) addResultsToResponse(ctx context.Context, response *kaspb.Rew
 			kaoResult := &kaspb.KeyAccessRewrapResult{
 				KeyAccessObjectId: kaoID,
 			}
-			decision := hashchain.DecisionDeny
+			// Default to INDETERMINATE: only a genuine policy PERMIT or a policy
+			// PermissionDenied (403) is signed as an access decision. Every other
+			// failure (internal error, malformed request, unprocessed KAO) is
+			// attested as INDETERMINATE so the receipt never claims a policy denial
+			// that did not happen.
+			decision := hashchain.DecisionIndeterminate
 			switch {
 			case kaoRes.Error != nil:
 				kaoResult.Status = kFailedStatus
 				kaoResult.Result = &kaspb.KeyAccessRewrapResult_Error{Error: kaoRes.Error.Error()}
+				if connect.CodeOf(kaoRes.Error) == connect.CodePermissionDenied {
+					decision = hashchain.DecisionDeny
+				}
 			case kaoRes.Encapped != nil:
 				kaoResult.Status = kPermitStatus
 				kaoResult.Result = &kaspb.KeyAccessRewrapResult_KasWrappedKey{KasWrappedKey: kaoRes.Encapped}
@@ -581,9 +592,11 @@ func (p *Provider) addResultsToResponse(ctx context.Context, response *kaspb.Rew
 			}
 			// Attestable PDP PoC: produce a signed, hash-chained receipt for this
 			// per-KAO decision. The receipt binds the policy hash, entity, and
-			// permit/deny decision (CONTRACT:C1-LOGGING-KEY-MANAGER /
-			// D1-KAS-RECEIPT). Generation failures are non-fatal: the receipt is
-			// omitted and the rewrap result is unchanged.
+			// permit/deny/indeterminate decision
+			// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0 /
+			// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0). Generation
+			// failures are non-fatal: the receipt is omitted and the rewrap result
+			// is unchanged.
 			policyHash := hashchain.HashBase64URL([]byte(policyBodies[policyID]))
 			receipt := p.generateReceipt(ctx, policyHash, entityID, decision)
 			kaoResult.Metadata = createKAOMetadata(kaoRes.RequiredObligations, receipt)
@@ -603,7 +616,13 @@ func (p *Provider) generateReceipt(ctx context.Context, policyHash, entityID, de
 	}
 	receipt, err := p.ReceiptLog.AppendReceipt(hashchain.OperationKASRewrap, policyHash, entityID, decision)
 	if err != nil {
-		p.Logger.WarnContext(ctx, "attestable pdp: failed to generate decision receipt", slog.Any("error", err))
+		// Never let a receipt-path failure surface: log if we can and omit the
+		// receipt. The nil-logger guard keeps this path panic-free so a receipt
+		// error can never fail the rewrap
+		// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0 Scenario 2).
+		if p.Logger != nil {
+			p.Logger.WarnContext(ctx, "attestable pdp: failed to generate decision receipt", slog.Any("error", err))
+		}
 		return ""
 	}
 	return receipt

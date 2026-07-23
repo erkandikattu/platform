@@ -162,6 +162,7 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 - **Signing key persistence.** PoC generates a fresh ECDSA key per KAS startup (DD3). Production requires persistent, rotatable key storage; rotation strategy is an open memo question.
 - **Interception breadth.** In the non-preview (default StandardCrypto) path, `Decrypt`/`DeriveKey` are genuinely routed through the wrapper. In the key-management preview path (lazy multi-manager), the `LoggingKeyManager` is constructed as a log host and receipts are still produced from rewrap.go; full per-manager interception there is deferred.
 - **Consistency witness (Component 3).** Optional external log/witness server is out of PoC scope; the hash chain here is the substrate it would attest.
+- **Version bump before production.** The `DecisionIndeterminate` constant was added additively under 1.0 during the PoC because there are no external consumers yet. Before this component ships to any external consumer, cut a **1.1** minor bump to record that addition properly (mirroring [[CONTRACT-D1-KAS-RECEIPT]]); the constant set has been frozen since 2026-07-22, so 1.1 documents the already-shipped shape rather than introducing a new change.
 
 ## Cross-repo promotion notes
 

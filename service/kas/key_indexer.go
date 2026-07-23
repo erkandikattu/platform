@@ -189,7 +189,7 @@ func (p *KeyAdapter) ProviderConfig() *policy.KeyProviderConfig {
 func pemToPublicKey(publicPEM string) (*rsa.PublicKey, error) {
 	// Decode the PEM data
 	block, _ := pem.Decode([]byte(publicPEM))
-	if block == nil || block.Type != "PUBLIC KEY" {
+	if block == nil || block.Type != pemBlockTypePublicKey {
 		return nil, errors.New("failed to decode PEM block or incorrect PEM type")
 	}
 

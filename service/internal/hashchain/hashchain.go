@@ -138,6 +138,17 @@ func VerifySignature(pub *ecdsa.PublicKey, receiptJSON []byte, signatureB64URL s
 //     previous entry's canonical JSON.
 //
 // An empty slice is vacuously valid.
+//
+// IMPORTANT: continuity alone provides NO authenticity or tamper-evidence. It
+// only proves the receipts link together internally — an attacker who fabricates
+// or rewrites an entire log (recomputing every PrevEntryHash) produces a chain
+// that passes this check. To detect tampering, callers MUST pair continuity with
+// per-receipt signature verification: verify each receipt's signature with
+// VerifySignature against the KAS public key. The signature is what binds each
+// entry to the KAS signing key (which an attacker does not hold); continuity then
+// proves those signed entries appear in an unbroken, correctly ordered sequence.
+// Verifying continuity without signatures, or signatures without continuity, is
+// insufficient — both are required for a trustworthy log.
 func VerifyChainContinuity(receipts []Receipt) error {
 	if len(receipts) == 0 {
 		return nil

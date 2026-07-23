@@ -31,6 +31,10 @@ import (
 	"github.com/opentdf/platform/service/wellknownconfiguration"
 )
 
+// pemBlockTypePublicKey is the PEM block type for a PKIX/SPKI-encoded public
+// key, shared by the receipt-key publication and the key indexer's PEM parsing.
+const pemBlockTypePublicKey = "PUBLIC KEY"
+
 func OnConfigUpdate(p *access.Provider) serviceregistry.OnConfigUpdateHook {
 	return func(ctx context.Context, cfg config.ServiceConfig) error {
 		var kasCfg access.KASConfig
@@ -119,9 +123,7 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// per-manager Decrypt/DeriveKey interception is deferred here
 					// (see CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
 					// "Future evolution").
-					if receiptSigningKey != nil {
-						p.ReceiptLog = trust.NewLoggingKeyManager(nil, receiptSigningKey, receiptSigningKeyID, srp.Logger)
-					}
+					p.ReceiptLog = newReceiptLogHost(receiptSigningKey, receiptSigningKeyID, srp.Logger)
 				} else {
 					// Set up both the legacy CryptoProvider and the new SecurityProvider
 					kasCfg.UpgradeMapToKeyring(srp.OTDF.CryptoProvider)
@@ -135,14 +137,12 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// LoggingKeyManager so rewrap-path Decrypt/DeriveKey calls are
 					// intercepted and the same instance hosts the receipt log
 					// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0).
-					// When no signing key is
-					// available, fall back to the unwrapped manager so KAS still
-					// serves rewraps (without receipts).
-					var registeredManager trust.KeyManager = inProcessService
-					if receiptSigningKey != nil {
-						logged := trust.NewLoggingKeyManager(inProcessService, receiptSigningKey, receiptSigningKeyID, srp.Logger)
+					// When no signing key is available, the in-process manager is
+					// registered unwrapped so KAS still serves rewraps (without
+					// receipts).
+					registeredManager, logged := wrapWithReceiptLog(inProcessService, receiptSigningKey, receiptSigningKeyID, srp.Logger)
+					if logged != nil {
 						p.ReceiptLog = logged
-						registeredManager = logged
 					}
 					p.KeyDelegator.RegisterKeyManagerCtxWithAlgorithms(inProcessService.Name(), func(_ context.Context, _ *trust.KeyManagerFactoryOptions) (trust.KeyManager, error) {
 						return registeredManager, nil
@@ -201,6 +201,30 @@ func setupReceiptSigningKey(l *logger.Logger) (*ecdsa.PrivateKey, string) {
 	return key, kid
 }
 
+// newReceiptLogHost builds a log-host-only LoggingKeyManager (no inner manager)
+// for paths where receipts are produced from the rewrap handler but per-manager
+// interception is not wired. Returns nil when receipts are disabled (no signing
+// key), which leaves Provider.ReceiptLog nil and suppresses receipt generation.
+func newReceiptLogHost(key *ecdsa.PrivateKey, kid string, l *logger.Logger) *trust.LoggingKeyManager {
+	if key == nil {
+		return nil
+	}
+	return trust.NewLoggingKeyManager(nil, key, kid, l)
+}
+
+// wrapWithReceiptLog wraps inner with a LoggingKeyManager when a signing key is
+// available, so rewrap-path Decrypt/DeriveKey calls are intercepted and the same
+// instance hosts the receipt log. It returns the manager to register and the
+// receipt log; when receipts are disabled (no signing key) it returns inner
+// unwrapped and a nil log.
+func wrapWithReceiptLog(inner trust.KeyManager, key *ecdsa.PrivateKey, kid string, l *logger.Logger) (trust.KeyManager, *trust.LoggingKeyManager) {
+	if key == nil {
+		return inner, nil
+	}
+	logged := trust.NewLoggingKeyManager(inner, key, kid, l)
+	return logged, logged
+}
+
 // publishReceiptSigningKey registers the receipt signing public key under the
 // "kas" well-known namespace so SDK clients can fetch it and verify receipts
 // offline. A registration failure (e.g. namespace already registered) is
@@ -209,26 +233,40 @@ func publishReceiptSigningKey(key *ecdsa.PrivateKey, kid string, l *logger.Logge
 	if key == nil {
 		return
 	}
-	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	cfg, err := receiptSigningKeyConfig(&key.PublicKey, kid)
 	if err != nil {
 		if l != nil {
 			l.Warn("attestable pdp: failed to marshal receipt public key", slog.Any("error", err))
 		}
 		return
 	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
-	cfg := map[string]any{
-		"receipt_signing_key": map[string]any{
-			"kid":            kid,
-			"alg":            "ES256",
-			"public_key_pem": string(pemBytes),
-		},
-	}
 	if err := wellknownconfiguration.RegisterConfiguration("kas", cfg); err != nil {
 		if l != nil {
 			l.Warn("attestable pdp: failed to publish receipt signing key to well-known", slog.Any("error", err))
 		}
 	}
+}
+
+// receiptSigningKeyConfig builds the "kas" well-known configuration payload that
+// advertises the receipt signing public key. The PEM is a PKIX/SPKI-encoded
+// ECDSA P-256 public key; a client fetches this from
+// GET /.well-known/opentdf-configuration, parses the PEM, and uses the key to
+// verify receipts offline (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0).
+// The returned map is the single source of truth for the published shape and is
+// exercised end-to-end by the well-known round-trip test.
+func receiptSigningKeyConfig(pub *ecdsa.PublicKey, kid string) (map[string]any, error) {
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return nil, fmt.Errorf("marshal receipt public key: %w", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: pemBlockTypePublicKey, Bytes: der})
+	return map[string]any{
+		"receipt_signing_key": map[string]any{
+			"kid":            kid,
+			"alg":            "ES256",
+			"public_key_pem": string(pemBytes),
+		},
+	}, nil
 }
 
 func determineKASURL(srp serviceregistry.RegistrationParams, kasCfg access.KASConfig) (*url.URL, error) {

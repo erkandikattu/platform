@@ -119,6 +119,7 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 - **Additive fields only.** New fields may be appended; renaming/removing/reordering existing fields is a **major bump** (breaks all signatures).
 - **`operation_type` values.** New operations (e.g. PRE re-encryption in PoC 2) add enum values without a format change.
 - **`alg` field.** PoC fixes ES256. Supporting additional signing algorithms would add negotiation and is a minor/major bump depending on wire impact.
+- **Version bump before production.** The `INDETERMINATE` decision value was added additively under 1.0 during the PoC because there are no external consumers yet. Before this contract ships to any external consumer, cut a **1.1** minor bump to record that enum addition properly; the value set has been frozen since 2026-07-22, so 1.1 documents the already-shipped shape rather than introducing a new change.
 
 ## Cross-repo promotion notes
 

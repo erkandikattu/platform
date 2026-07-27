@@ -22,6 +22,9 @@ import (
 
 const testPolicyBody = "eyJib2R5Ijp7ImRhdGFBdHRyaWJ1dGVzIjpbXX19"
 
+// testKASURL is the KAS endpoint embedded in receipts produced by these tests.
+const testKASURL = "https://kas.example.com"
+
 func newReceiptProvider(t *testing.T) (*Provider, *ecdsa.PrivateKey) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -35,7 +38,7 @@ func newReceiptProvider(t *testing.T) (*Provider, *ecdsa.PrivateKey) {
 	p := &Provider{
 		ReceiptSigningKey:   key,
 		ReceiptSigningKeyID: kid,
-		ReceiptLog:          trust.NewLoggingKeyManager(nil, key, kid, nil),
+		ReceiptLog:          trust.NewLoggingKeyManager(nil, key, kid, testKASURL, nil),
 	}
 	return p, key
 }
@@ -85,6 +88,9 @@ func TestReceiptInjectedAndVerifies(t *testing.T) {
 	}
 	if r.EntityID != "user@example.com" {
 		t.Fatalf("expected entity id, got %q", r.EntityID)
+	}
+	if r.KASURL != testKASURL {
+		t.Fatalf("expected self-contained kas_url %q, got %q", testKASURL, r.KASURL)
 	}
 
 	// DENY KAO
@@ -211,7 +217,7 @@ func BenchmarkRewrapWithReceipt(b *testing.B) {
 	p := &Provider{
 		ReceiptSigningKey:   key,
 		ReceiptSigningKeyID: kid,
-		ReceiptLog:          trust.NewLoggingKeyManager(nil, key, kid, nil),
+		ReceiptLog:          trust.NewLoggingKeyManager(nil, key, kid, testKASURL, nil),
 	}
 	benchAddResults(b, p)
 }

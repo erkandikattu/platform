@@ -99,7 +99,8 @@ func TestPublishedWellKnownPEMVerifiesRealReceipt(t *testing.T) {
 
 	// Produce a REAL receipt via the same path the rewrap handler uses, then
 	// verify it with the key recovered from the published PEM.
-	log := trust.NewLoggingKeyManager(nil, key, kid, nil)
+	const testKASURL = "https://kas.example.com"
+	log := trust.NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
 	policyHash := hashchain.HashBase64URL([]byte(wellKnownTestPolicyBody))
 	env, err := log.AppendReceipt(hashchain.OperationKASRewrap, policyHash, "maya@example.com", hashchain.DecisionPermit)
 	if err != nil {
@@ -118,5 +119,8 @@ func TestPublishedWellKnownPEMVerifiesRealReceipt(t *testing.T) {
 	}
 	if receipt.EntityID != "maya@example.com" {
 		t.Fatalf("unexpected entity id %q", receipt.EntityID)
+	}
+	if receipt.KASURL != testKASURL {
+		t.Fatalf("receipt kas_url %q != published %q", receipt.KASURL, testKASURL)
 	}
 }

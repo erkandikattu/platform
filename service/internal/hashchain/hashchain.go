@@ -71,6 +71,16 @@ type Receipt struct {
 	LogSequenceNumber uint64 `json:"log_sequence_number"`
 	PrevEntryHash     string `json:"prev_entry_hash"`
 	KASKeyID          string `json:"kas_key_id"`
+	// KASURL is the public endpoint of the KAS that produced this receipt. It
+	// makes a receipt self-contained: a holder can resolve which KAS signed it
+	// and where to fetch the verifying key (from that KAS's
+	// GET /.well-known/opentdf-configuration), then match kas_key_id. The URL is
+	// self-asserted by KAS but covered by the signature, so it cannot be altered
+	// undetected; trust still roots in the verifier trusting that KAS's key. MAY
+	// be empty if the KAS could not determine its own URL (receipts remain
+	// verifiable, just not self-locating). Appended last to preserve the
+	// canonical field order of earlier receipts.
+	KASURL string `json:"kas_url"`
 }
 
 // HashBase64URL returns base64url(SHA-256(data)) with no padding.

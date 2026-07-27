@@ -47,7 +47,8 @@ Canonical JSON, keys in this order, no extra whitespace beyond Go's `encoding/js
   "timestamp": "<RFC3339>",
   "log_sequence_number": 0,
   "prev_entry_hash": "<base64url(SHA-256(previous receipt JSON)), no padding; \"\" for first entry>",
-  "kas_key_id": "<base64url(SHA-256(DER SubjectPublicKeyInfo)) of the KAS signing public key>"
+  "kas_key_id": "<base64url(SHA-256(DER SubjectPublicKeyInfo)) of the KAS signing public key>",
+  "kas_url": "<public endpoint of the issuing KAS; \"\" if unknown>"
 }
 ```
 
@@ -61,6 +62,7 @@ Canonical JSON, keys in this order, no extra whitespace beyond Go's `encoding/js
 | `log_sequence_number` | uint64 (JSON number) | Per-KAS-instance, starts at 0, strictly monotonic. |
 | `prev_entry_hash` | string | Empty string for the first entry; otherwise `ComputeReceiptHash(prev)`. |
 | `kas_key_id` | string | Matches the well-known published key id. |
+| `kas_url` | string | Public endpoint of the issuing KAS, making the receipt self-locating (holder resolves which KAS signed it and where to fetch the verifying key). Self-asserted but covered by the signature. MAY be empty when KAS could not determine its own URL. Additive field (see Change History). |
 
 ### Envelope (the injected value)
 
@@ -90,7 +92,7 @@ Published via `wellknownconfiguration.RegisterConfiguration("kas", ...)` so a cl
 
 | Behavior | Specification |
 |----------|--------------|
-| Field set & names | Exactly the eight fields above, with exactly these JSON tags |
+| Field set & names | Exactly the nine fields above, with exactly these JSON tags |
 | Canonical bytes | The bytes signed == the bytes hashed == `MarshalReceipt(Receipt)`; verifier must reconstruct identical bytes from the base64url `receipt` field (it does not re-marshal; it verifies over the decoded bytes) |
 | Hash algorithm | SHA-256 everywhere; base64url **without padding** for hashes and inner envelope fields |
 | Signature algorithm | ECDSA P-256, SHA-256 digest, DER (ASN.1) encoding |
@@ -149,3 +151,4 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 |---------|------|--------|-----------|
 | 1.0 | 2026-07-20 | Initial contract | — |
 | 1.0 | 2026-07-22 | Add `INDETERMINATE` to the `decision` enum (additive value; existing receipts/signatures unaffected) | none |
+| 1.0 | 2026-07-27 | Add `kas_url` field (appended last) so receipts are self-locating. Additive: only affects newly produced receipts; existing signatures/verification are unchanged, and a verifier tolerates its absence (empty string). Roll into the 1.1 documentation bump noted under Future evolution. | none |

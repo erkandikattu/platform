@@ -60,6 +60,7 @@ type KASReceipt struct {
     LogSequenceNumber uint64 `json:"log_sequence_number"`
     PrevEntryHash     string `json:"prev_entry_hash"`
     KASKeyID          string `json:"kas_key_id"`
+    KASURL            string `json:"kas_url"` // issuing KAS endpoint; may be empty
 }
 ```
 

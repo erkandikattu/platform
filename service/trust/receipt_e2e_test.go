@@ -17,7 +17,7 @@ const e2ePolicyBody = "eyJib2R5Ijp7ImRhdGFBdHRyaWJ1dGVzIjpbXX19"
 
 func TestReceiptEndToEndHappyPath(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
 
 	policyHash := hashchain.HashBase64URL([]byte(e2ePolicyBody))
 	env, err := m.AppendReceipt(hashchain.OperationKASRewrap, policyHash, "user@example.com", hashchain.DecisionPermit)
@@ -32,11 +32,14 @@ func TestReceiptEndToEndHappyPath(t *testing.T) {
 	if receipt.Decision != hashchain.DecisionPermit || receipt.KASKeyID != kid {
 		t.Fatalf("unexpected receipt fields: %+v", receipt)
 	}
+	if receipt.KASURL != testKASURL {
+		t.Fatalf("expected self-contained kas_url %q, got %q", testKASURL, receipt.KASURL)
+	}
 }
 
 func TestReceiptEndToEndPolicyMismatch(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
 
 	policyHash := hashchain.HashBase64URL([]byte(e2ePolicyBody))
 	env, _ := m.AppendReceipt(hashchain.OperationKASRewrap, policyHash, "user", hashchain.DecisionPermit)
@@ -50,7 +53,7 @@ func TestReceiptEndToEndPolicyMismatch(t *testing.T) {
 func TestReceiptEndToEndWrongKeyIsTamper(t *testing.T) {
 	key, kid := newSigner(t)
 	other, _ := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
 
 	policyHash := hashchain.HashBase64URL([]byte(e2ePolicyBody))
 	env, _ := m.AppendReceipt(hashchain.OperationKASRewrap, policyHash, "user", hashchain.DecisionPermit)
@@ -62,7 +65,7 @@ func TestReceiptEndToEndWrongKeyIsTamper(t *testing.T) {
 
 func TestReceiptEndToEndDenyIsAttested(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
 
 	policyHash := hashchain.HashBase64URL([]byte(e2ePolicyBody))
 	env, _ := m.AppendReceipt(hashchain.OperationKASRewrap, policyHash, "user", hashchain.DecisionDeny)

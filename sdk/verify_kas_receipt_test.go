@@ -55,6 +55,7 @@ func validReceipt() KASReceipt {
 		LogSequenceNumber: 7,
 		PrevEntryHash:     "",
 		KASKeyID:          base64.RawURLEncoding.EncodeToString(kidSum[:]),
+		KASURL:            "https://kas.example.com",
 	}
 }
 
@@ -68,6 +69,9 @@ func TestVerifyKASReceiptHappyPath(t *testing.T) {
 	}
 	if got == nil || got.Decision != "PERMIT" || got.LogSequenceNumber != 7 {
 		t.Fatalf("unexpected receipt: %+v", got)
+	}
+	if got.KASURL != "https://kas.example.com" {
+		t.Fatalf("expected kas_url to round-trip, got %q", got.KASURL)
 	}
 }
 

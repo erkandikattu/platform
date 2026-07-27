@@ -43,6 +43,10 @@ type KASReceipt struct {
 	LogSequenceNumber uint64 `json:"log_sequence_number"`
 	PrevEntryHash     string `json:"prev_entry_hash"`
 	KASKeyID          string `json:"kas_key_id"`
+	// KASURL is the issuing KAS's public endpoint (may be empty on older
+	// receipts or when the KAS could not determine its own URL). It lets a holder
+	// locate which KAS signed the receipt and where to fetch the verifying key.
+	KASURL string `json:"kas_url"`
 }
 
 // receiptEnvelope is the value carried under the X-KAS-Receipt metadata key:

@@ -27,6 +27,7 @@ func sampleReceipt(seq uint64, prev string) Receipt {
 		LogSequenceNumber: seq,
 		PrevEntryHash:     prev,
 		KASKeyID:          "kid-123",
+		KASURL:            "https://kas.example.com",
 	}
 }
 

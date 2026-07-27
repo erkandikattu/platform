@@ -12,6 +12,9 @@ import (
 	"github.com/opentdf/platform/service/internal/hashchain"
 )
 
+// testKASURL is the KAS endpoint embedded in receipts by the trust-package tests.
+const testKASURL = "https://kas.example.com"
+
 // stubKeyManager records calls so we can assert delegation.
 type stubKeyManager struct {
 	decryptCalls   int
@@ -56,7 +59,7 @@ func newSigner(t *testing.T) (*ecdsa.PrivateKey, string) {
 func TestLoggingKeyManagerDelegates(t *testing.T) {
 	stub := &stubKeyManager{}
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(stub, key, kid, nil)
+	m := NewLoggingKeyManager(stub, key, kid, testKASURL, nil)
 
 	if m.Name() != "stub" {
 		t.Fatalf("expected delegated name, got %q", m.Name())
@@ -79,7 +82,7 @@ func TestLoggingKeyManagerDelegates(t *testing.T) {
 
 func TestLoggingKeyManagerNilInner(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
 	if _, err := m.Decrypt(context.Background(), nil, nil, nil); !errors.Is(err, ErrNoInnerManager) {
 		t.Fatalf("expected ErrNoInnerManager, got %v", err)
 	}
@@ -87,7 +90,7 @@ func TestLoggingKeyManagerNilInner(t *testing.T) {
 
 func TestAppendReceiptChain(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
 
 	const n = 4
 	for i := range n {
@@ -104,6 +107,9 @@ func TestAppendReceiptChain(t *testing.T) {
 	if entries[0].LogSequenceNumber != 0 || entries[0].PrevEntryHash != "" {
 		t.Fatalf("first entry wrong: seq=%d prev=%q", entries[0].LogSequenceNumber, entries[0].PrevEntryHash)
 	}
+	if entries[0].KASURL != testKASURL {
+		t.Fatalf("expected kas_url %q, got %q", testKASURL, entries[0].KASURL)
+	}
 	if err := hashchain.VerifyChainContinuity(entries); err != nil {
 		t.Fatalf("chain continuity: %v", err)
 	}
@@ -111,7 +117,7 @@ func TestAppendReceiptChain(t *testing.T) {
 
 func TestAppendReceiptConcurrent(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
 
 	const goroutines = 16
 	const perG = 32

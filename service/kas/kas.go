@@ -87,6 +87,11 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 				p.ReceiptSigningKey = receiptSigningKey
 				p.ReceiptSigningKeyID = receiptSigningKeyID
 
+				// Attestable PDP PoC: resolve this KAS's public URL once so every
+				// receipt is self-contained (a holder can locate the issuing KAS and
+				// its verifying key). Best-effort; empty on failure.
+				receiptKASURLStr := receiptKASURL(srp, kasCfg)
+
 				if kasCfg.Preview.KeyManagement {
 					srp.Logger.Info("preview feature: key management is enabled")
 
@@ -123,7 +128,7 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// per-manager Decrypt/DeriveKey interception is deferred here
 					// (see CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
 					// "Future evolution").
-					p.ReceiptLog = newReceiptLogHost(receiptSigningKey, receiptSigningKeyID, srp.Logger)
+					p.ReceiptLog = newReceiptLogHost(receiptSigningKey, receiptSigningKeyID, receiptKASURLStr, srp.Logger)
 				} else {
 					// Set up both the legacy CryptoProvider and the new SecurityProvider
 					kasCfg.UpgradeMapToKeyring(srp.OTDF.CryptoProvider)
@@ -140,7 +145,7 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// When no signing key is available, the in-process manager is
 					// registered unwrapped so KAS still serves rewraps (without
 					// receipts).
-					registeredManager, logged := wrapWithReceiptLog(inProcessService, receiptSigningKey, receiptSigningKeyID, srp.Logger)
+					registeredManager, logged := wrapWithReceiptLog(inProcessService, receiptSigningKey, receiptSigningKeyID, receiptKASURLStr, srp.Logger)
 					if logged != nil {
 						p.ReceiptLog = logged
 					}
@@ -205,11 +210,11 @@ func setupReceiptSigningKey(l *logger.Logger) (*ecdsa.PrivateKey, string) {
 // for paths where receipts are produced from the rewrap handler but per-manager
 // interception is not wired. Returns nil when receipts are disabled (no signing
 // key), which leaves Provider.ReceiptLog nil and suppresses receipt generation.
-func newReceiptLogHost(key *ecdsa.PrivateKey, kid string, l *logger.Logger) *trust.LoggingKeyManager {
+func newReceiptLogHost(key *ecdsa.PrivateKey, kid, kasURL string, l *logger.Logger) *trust.LoggingKeyManager {
 	if key == nil {
 		return nil
 	}
-	return trust.NewLoggingKeyManager(nil, key, kid, l)
+	return trust.NewLoggingKeyManager(nil, key, kid, kasURL, l)
 }
 
 // wrapWithReceiptLog wraps inner with a LoggingKeyManager when a signing key is
@@ -217,12 +222,28 @@ func newReceiptLogHost(key *ecdsa.PrivateKey, kid string, l *logger.Logger) *tru
 // instance hosts the receipt log. It returns the manager to register and the
 // receipt log; when receipts are disabled (no signing key) it returns inner
 // unwrapped and a nil log.
-func wrapWithReceiptLog(inner trust.KeyManager, key *ecdsa.PrivateKey, kid string, l *logger.Logger) (trust.KeyManager, *trust.LoggingKeyManager) {
+func wrapWithReceiptLog(inner trust.KeyManager, key *ecdsa.PrivateKey, kid, kasURL string, l *logger.Logger) (trust.KeyManager, *trust.LoggingKeyManager) {
 	if key == nil {
 		return inner, nil
 	}
-	logged := trust.NewLoggingKeyManager(inner, key, kid, l)
+	logged := trust.NewLoggingKeyManager(inner, key, kid, kasURL, l)
 	return logged, logged
+}
+
+// receiptKASURL resolves this KAS's public endpoint for embedding in receipts.
+// It is best-effort and non-fatal: on failure it logs and returns an empty
+// string so receipts are still produced (just without kas_url), consistent with
+// the PoC's rule that the receipt path never fails a rewrap
+// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0).
+func receiptKASURL(srp serviceregistry.RegistrationParams, kasCfg access.KASConfig) string {
+	kasURL, err := determineKASURL(srp, kasCfg)
+	if err != nil {
+		if srp.Logger != nil {
+			srp.Logger.Warn("attestable pdp: could not determine KAS URL; receipts will omit kas_url", slog.Any("error", err))
+		}
+		return ""
+	}
+	return kasURL.String()
 }
 
 // publishReceiptSigningKey registers the receipt signing public key under the

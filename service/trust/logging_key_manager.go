@@ -48,6 +48,7 @@ type LoggingKeyManager struct {
 	inner        KeyManager
 	signingKey   *ecdsa.PrivateKey
 	signingKeyID string
+	kasURL       string
 	logger       *logger.Logger
 
 	mu       sync.Mutex
@@ -60,11 +61,16 @@ type LoggingKeyManager struct {
 // create a log-host-only instance (used on paths where interception is not
 // wired but receipts are still produced from the rewrap handler); in that case
 // the KeyManager methods return ErrNoInnerManager.
-func NewLoggingKeyManager(inner KeyManager, signingKey *ecdsa.PrivateKey, signingKeyID string, l *logger.Logger) *LoggingKeyManager {
+//
+// kasURL is the KAS's own public endpoint, embedded in every receipt so a
+// holder can locate the issuing KAS and its verifying key. It may be empty when
+// the URL is unknown; receipts then omit kas_url but remain verifiable.
+func NewLoggingKeyManager(inner KeyManager, signingKey *ecdsa.PrivateKey, signingKeyID, kasURL string, l *logger.Logger) *LoggingKeyManager {
 	return &LoggingKeyManager{
 		inner:        inner,
 		signingKey:   signingKey,
 		signingKeyID: signingKeyID,
+		kasURL:       kasURL,
 		logger:       l,
 	}
 }
@@ -146,6 +152,7 @@ func (m *LoggingKeyManager) AppendReceipt(operationType, tdfPolicyHash, entityID
 		LogSequenceNumber: m.nextSeq,
 		PrevEntryHash:     m.prevHash,
 		KASKeyID:          m.signingKeyID,
+		KASURL:            m.kasURL,
 	}
 
 	receiptJSON, err := hashchain.MarshalReceipt(receipt)

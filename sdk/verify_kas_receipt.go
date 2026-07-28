@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"github.com/opentdf/platform/lib/hashchain"
+	"github.com/opentdf/platform/protocol/go/kas"
 )
 
 // KASReceiptMetadataKey is the KeyAccessRewrapResult metadata key under which
@@ -28,6 +29,9 @@ var (
 	// ErrReceiptPolicyMismatch indicates the receipt's tdf_policy_hash does not
 	// match the supplied TDF policy body.
 	ErrReceiptPolicyMismatch = errors.New("kas receipt: policy hash mismatch")
+	// ErrReceiptMissing indicates the rewrap result carried no receipt in either
+	// the typed proto field or the legacy X-KAS-Receipt metadata entry.
+	ErrReceiptMissing = errors.New("kas receipt: no receipt present")
 )
 
 // KASReceipt is the signed decision record defined by
@@ -74,16 +78,53 @@ func VerifyKASReceipt(receiptMetadataValue, tdfPolicyBody string, kasPublicKey *
 		return nil, fmt.Errorf("%w: unmarshal envelope: %w", ErrReceiptMalformed, err)
 	}
 
-	// Layer 2: base64url(receipt_json).
-	receiptJSON, err := base64.RawURLEncoding.DecodeString(env.Receipt)
+	// The envelope's two fields are the base64url receipt + signature — the same
+	// pair carried directly by the typed proto transport.
+	return verifyReceiptParts(env.Receipt, env.Signature, tdfPolicyBody, kasPublicKey)
+}
+
+// VerifyRewrapReceipt verifies the KAS decision receipt on a rewrap result,
+// preferring the typed receipt_envelope proto field and falling back to the
+// legacy X-KAS-Receipt metadata entry (produced by KAS instances that predate
+// the typed field). It returns ErrReceiptMissing when neither transport carries
+// a receipt. Verification semantics are identical to VerifyKASReceipt.
+func VerifyRewrapReceipt(result *kas.KeyAccessRewrapResult, tdfPolicyBody string, kasPublicKey *ecdsa.PublicKey) (*KASReceipt, error) {
+	if kasPublicKey == nil {
+		return nil, fmt.Errorf("%w: nil KAS public key", ErrReceiptMalformed)
+	}
+	if result == nil {
+		return nil, ErrReceiptMissing
+	}
+
+	// Prefer the typed field: its receipt/signature are the base64url pair
+	// directly, without the metadata carriage's outer base64(JSON) wrapping.
+	if env := result.GetReceiptEnvelope(); env != nil && env.GetReceipt() != "" {
+		return verifyReceiptParts(env.GetReceipt(), env.GetSignature(), tdfPolicyBody, kasPublicKey)
+	}
+
+	// Fall back to the legacy metadata carriage (older KAS instances).
+	if v, ok := result.GetMetadata()[KASReceiptMetadataKey]; ok && v.GetStringValue() != "" {
+		return VerifyKASReceipt(v.GetStringValue(), tdfPolicyBody, kasPublicKey)
+	}
+
+	return nil, ErrReceiptMissing
+}
+
+// verifyReceiptParts verifies a receipt from its two envelope fields:
+// receiptB64url is base64url(canonical receipt JSON) and signatureB64url is
+// base64url(DER ECDSA signature). It decodes the receipt, verifies the signature
+// over the exact receipt bytes BEFORE trusting any field, then binds the
+// authentic receipt to the caller's policy body. Shared by both the typed proto
+// and legacy metadata transports so verification semantics stay identical.
+func verifyReceiptParts(receiptB64url, signatureB64url, tdfPolicyBody string, kasPublicKey *ecdsa.PublicKey) (*KASReceipt, error) {
+	receiptJSON, err := base64.RawURLEncoding.DecodeString(receiptB64url)
 	if err != nil {
 		return nil, fmt.Errorf("%w: decode receipt: %w", ErrReceiptMalformed, err)
 	}
 
-	// Verify signature over the exact receipt bytes BEFORE trusting any field.
 	// hashchain.VerifySignature decodes the base64url signature internally; map
 	// its result onto the SDK's exported error sentinels.
-	if err := hashchain.VerifySignature(kasPublicKey, receiptJSON, env.Signature); err != nil {
+	if err := hashchain.VerifySignature(kasPublicKey, receiptJSON, signatureB64url); err != nil {
 		if errors.Is(err, hashchain.ErrSignatureInvalid) {
 			return nil, ErrReceiptSignatureInvalid
 		}

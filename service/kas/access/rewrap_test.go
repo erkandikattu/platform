@@ -946,7 +946,7 @@ func TestCreateKAOMetadata(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := createKAOMetadata(tt.obligations, "")
+			result := createKAOMetadata(context.Background(), nil, tt.obligations, nil)
 
 			// Verify the result has the correct structure
 			require.NotNil(t, result)

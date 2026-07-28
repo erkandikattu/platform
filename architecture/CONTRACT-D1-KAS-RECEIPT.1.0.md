@@ -14,7 +14,8 @@ This contract pins the **exact wire shape** of a KAS decision receipt and the en
 ## Who needs this
 
 - **`lib/hashchain.Receipt`** — the Go struct whose JSON tags define this schema.
-- **`service/kas/access/rewrap.go`** — injects the envelope under the `X-KAS-Receipt` metadata key (DD1).
+- **`service/kas/access/rewrap.go`** — dual-writes the envelope into the typed `KeyAccessRewrapResult.receipt_envelope` proto field and (for backward compatibility) the legacy `X-KAS-Receipt` metadata key (DD1).
+- **`service/kas/kas.proto`** — defines the typed `KASReceiptEnvelope` transport message (and the informational `KASReceipt` schema message).
 - **`sdk` `VerifyKASReceipt`** — parses envelope + receipt and recomputes the policy hash; see [[CONTRACT-I1-VERIFY-KAS-RECEIPT]].
 - **Future Consumer — PoC 2 Data Harbor** — reuses `operation_type` for a non-rewrap operation without changing the schema.
 
@@ -73,12 +74,18 @@ Canonical JSON, keys in this order, no extra whitespace beyond Go's `encoding/js
 }
 ```
 
-The **metadata value** stored under `X-KAS-Receipt` is `base64(JSON(envelope))` (standard base64), set via `structpb.NewStringValue(...)`. Two encoding layers: the envelope base64-encodes the whole JSON; the `receipt`/`signature` fields inside are base64url.
+The envelope's two fields — `receipt` (base64url of the receipt JSON) and `signature` (base64url of the DER signature) — are the same pair carried by both transports below. Only their outer packaging differs.
 
 ### Transport
 
-- Carried in `KeyAccessRewrapResult.metadata` (proto `map<string, google.protobuf.Value>`) under key `X-KAS-Receipt`. **No proto changes** (DD1) — same field already used for `X-Required-Obligations`.
-- One receipt **per KAO** (each KAO has its own policy hash and decision).
+The same envelope is **dual-written** into two carriers on `KeyAccessRewrapResult`; verifiers should prefer the typed field and fall back to the metadata entry:
+
+1. **Typed proto field (preferred).** `KeyAccessRewrapResult.receipt_envelope` (field `6`), a `KASReceiptEnvelope` message with `receipt` and `signature` string fields set directly (no outer wrapping). Added as an additive, non-breaking proto change; existing fields are unchanged.
+2. **Legacy metadata entry (backward compatibility).** `KeyAccessRewrapResult.metadata` (proto `map<string, google.protobuf.Value>`) under key `X-KAS-Receipt` — same map already used for `X-Required-Obligations` (DD1). The metadata **value** is `base64(JSON(envelope))` (standard base64), set via `structpb.NewStringValue(...)`: two encoding layers, where the outer base64 wraps the whole envelope JSON and the inner `receipt`/`signature` fields are base64url.
+
+Both carriers hold the identical signed receipt, so a verifier reproduces the same bytes and the same result from either. One receipt is produced **per KAO** (each KAO has its own policy hash and decision).
+
+The informational `KASReceipt` proto message mirrors the nine receipt JSON fields for typed clients, but it is **not** the signed payload: the authoritative signed bytes remain the base64url canonical JSON in `KASReceiptEnvelope.receipt`.
 
 ### Well-known published key
 
@@ -96,9 +103,11 @@ Published via `wellknownconfiguration.RegisterConfiguration("kas", ...)` so a cl
 | Canonical bytes | The bytes signed == the bytes hashed == `MarshalReceipt(Receipt)`; verifier must reconstruct identical bytes from the base64url `receipt` field (it does not re-marshal; it verifies over the decoded bytes) |
 | Hash algorithm | SHA-256 everywhere; base64url **without padding** for hashes and inner envelope fields |
 | Signature algorithm | ECDSA P-256, SHA-256 digest, DER (ASN.1) encoding |
+| Transport | Dual-written to the typed `KeyAccessRewrapResult.receipt_envelope` (field 6) and the legacy `X-KAS-Receipt` metadata key; both carry the identical envelope. Verifiers prefer the typed field, fall back to metadata |
 | Metadata key | Literal `X-KAS-Receipt` |
-| Additive | Presence of `X-KAS-Receipt` MUST NOT alter any other field or client behavior |
-| Absent receipt | On producer-side receipt failure, the key is simply omitted (no empty/partial receipt) |
+| Typed field carriage | `KASReceiptEnvelope.receipt`/`.signature` are the base64url pair set directly (no outer `base64(JSON(...))` wrapping) |
+| Additive | Presence of either carrier MUST NOT alter any other field or client behavior; the proto field is additive (new field number, existing fields untouched) |
+| Absent receipt | On producer-side receipt failure, both carriers are simply omitted (no empty/partial receipt) |
 
 ## Error Contracts
 
@@ -107,14 +116,14 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 ## Dependencies
 
 - Serialized by `lib/hashchain` (`MarshalReceipt`).
-- Transported by `KeyAccessRewrapResult.metadata` (existing proto — unchanged).
+- Transported by `KeyAccessRewrapResult.receipt_envelope` (typed `KASReceiptEnvelope`, field 6 — additive, non-breaking) and, for backward compatibility, `KeyAccessRewrapResult.metadata["X-KAS-Receipt"]`.
 - Key published by `service/wellknownconfiguration`.
 
 ## Cross-references
 
 - **Producer:** [[CONTRACT-C1-LOGGING-KEY-MANAGER]]
 - **Consumer:** [[CONTRACT-I1-VERIFY-KAS-RECEIPT]]
-- **Design decisions:** DD1 (injection via existing metadata map), DD4 (schema + envelope), DD5 (operation-agnostic for PRE).
+- **Design decisions:** DD1 (metadata-map carriage, retained for backward compatibility), DD4 (schema + envelope), DD5 (operation-agnostic for PRE). The typed `receipt_envelope` proto field supersedes DD1's metadata-only carriage as the preferred transport while keeping the metadata entry for older clients.
 
 ## Future evolution
 
@@ -133,9 +142,11 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 ## Implementing Files
 
 - `lib/hashchain/hashchain.go` — `Receipt` struct + `MarshalReceipt`
-- `service/kas/access/rewrap.go` — envelope injection under `X-KAS-Receipt`
+- `service/kas/kas.proto` — `KASReceiptEnvelope` transport message, `KASReceipt` schema message, `KeyAccessRewrapResult.receipt_envelope` field
+- `service/kas/access/rewrap.go` — dual-writes envelope to the typed field and `X-KAS-Receipt`
+- `service/trust/logging_key_manager.go` — `ReceiptEnvelope` (structured) + `AppendReceiptEnvelope`
 - `service/kas/kas.go` — well-known key publication
-- `sdk/verify_kas_receipt.go` — envelope/receipt parsing (mirror struct)
+- `sdk/verify_kas_receipt.go` — `VerifyRewrapReceipt` (typed-first, metadata fallback) + `VerifyKASReceipt`
 
 ## Test Requirements
 
@@ -143,7 +154,9 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 - [ ] Producer envelope decodes to `{receipt, signature}` with base64url inner fields
 - [ ] `tdf_policy_hash` computed by producer equals SDK recomputation over the same policy body
 - [ ] Injected value lives under `X-KAS-Receipt` and coexists with `X-Required-Obligations`
-- [ ] Backward compatibility: a consumer ignoring metadata is unaffected
+- [ ] Typed field: the receipt is readable and verifiable from `KeyAccessRewrapResult.receipt_envelope`
+- [ ] Dual-write: typed field and `X-KAS-Receipt` are both present and verify to the same receipt
+- [ ] Backward compatibility: a consumer ignoring metadata is unaffected; a verifier falls back to metadata when the typed field is absent (older KAS)
 
 ## Change History
 
@@ -152,3 +165,4 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 | 1.0 | 2026-07-20 | Initial contract | — |
 | 1.0 | 2026-07-22 | Add `INDETERMINATE` to the `decision` enum (additive value; existing receipts/signatures unaffected) | none |
 | 1.0 | 2026-07-27 | Add `kas_url` field (appended last) so receipts are self-locating. Additive: only affects newly produced receipts; existing signatures/verification are unchanged, and a verifier tolerates its absence (empty string). Roll into the 1.1 documentation bump noted under Future evolution. | none |
+| 1.0 | 2026-07-28 | Add a typed proto transport: `KASReceiptEnvelope` message and `KeyAccessRewrapResult.receipt_envelope` field 6, dual-written with the legacy `X-KAS-Receipt` metadata entry (retained). Additive/non-breaking — no existing proto field changed and the **signed receipt schema/bytes are unchanged**, so all existing signatures stay valid. Verifiers prefer the typed field, fall back to metadata. Roll into the 1.1 documentation bump. | none — clients on the metadata carriage keep working |

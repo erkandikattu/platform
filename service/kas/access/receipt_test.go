@@ -14,9 +14,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/opentdf/platform/lib/hashchain"
 	kaspb "github.com/opentdf/platform/protocol/go/kas"
 	otdf "github.com/opentdf/platform/sdk"
-	"github.com/opentdf/platform/lib/hashchain"
 	"github.com/opentdf/platform/service/trust"
 )
 
@@ -109,6 +109,55 @@ func TestReceiptInjectedAndVerifies(t *testing.T) {
 	}
 }
 
+// TestReceiptFromTypedProtoField verifies the receipt is readable and
+// verifiable from the typed KeyAccessRewrapResult.receipt_envelope proto field,
+// and that the dual-write leaves both the typed field and the legacy
+// X-KAS-Receipt metadata entry carrying the same receipt.
+func TestReceiptFromTypedProtoField(t *testing.T) {
+	p, key := newReceiptProvider(t)
+	resp := &kaspb.RewrapResponse{}
+	policyBodies := map[string]string{"policy-1": testPolicyBody}
+
+	p.addResultsToResponse(context.Background(), resp, sampleResults(), "user@example.com", policyBodies)
+
+	kao := indexKAOs(resp)["kao-permit"]
+	if kao == nil {
+		t.Fatal("kao-permit not found")
+	}
+
+	// The typed field is populated.
+	env := kao.GetReceiptEnvelope()
+	if env == nil || env.GetReceipt() == "" || env.GetSignature() == "" {
+		t.Fatalf("expected populated typed receipt_envelope, got %+v", env)
+	}
+
+	// It verifies via the typed-first entry point.
+	fromTyped, err := otdf.VerifyRewrapReceipt(kao, testPolicyBody, &key.PublicKey)
+	if err != nil {
+		t.Fatalf("verify from typed field: %v", err)
+	}
+	if fromTyped.Decision != hashchain.DecisionPermit {
+		t.Fatalf("expected PERMIT from typed field, got %q", fromTyped.Decision)
+	}
+	if fromTyped.KASURL != testKASURL {
+		t.Fatalf("expected kas_url %q from typed field, got %q", testKASURL, fromTyped.KASURL)
+	}
+
+	// Dual-write: the legacy metadata entry is still present and carries the
+	// identical receipt.
+	metaVal, ok := kao.GetMetadata()[kasReceiptHeader]
+	if !ok || metaVal.GetStringValue() == "" {
+		t.Fatal("expected legacy X-KAS-Receipt metadata to remain populated")
+	}
+	fromMeta, err := otdf.VerifyKASReceipt(metaVal.GetStringValue(), testPolicyBody, &key.PublicKey)
+	if err != nil {
+		t.Fatalf("verify from metadata: %v", err)
+	}
+	if *fromTyped != *fromMeta {
+		t.Fatalf("typed and metadata receipts differ:\n typed=%+v\n meta =%+v", *fromTyped, *fromMeta)
+	}
+}
+
 // A KAO that failed for a non-policy reason (internal error, malformed request,
 // or never processed) must NOT be signed as DENY — it is attested as
 // INDETERMINATE so the receipt never claims a policy denial that did not happen.
@@ -176,12 +225,19 @@ func TestReceiptBackwardCompatible(t *testing.T) {
 		if plainKAO.GetError() != rcptKAO.GetError() {
 			t.Fatalf("error changed for KAO %s", id)
 		}
-		// Plain response must NOT carry a receipt; receipt response must.
+		// Plain response must NOT carry a receipt; receipt response must — in
+		// both the legacy metadata entry and the typed proto field.
 		if _, has := plainKAO.GetMetadata()[kasReceiptHeader]; has {
-			t.Fatalf("plain response unexpectedly has a receipt for KAO %s", id)
+			t.Fatalf("plain response unexpectedly has a metadata receipt for KAO %s", id)
+		}
+		if plainKAO.GetReceiptEnvelope() != nil {
+			t.Fatalf("plain response unexpectedly has a typed receipt for KAO %s", id)
 		}
 		if _, has := rcptKAO.GetMetadata()[kasReceiptHeader]; !has {
-			t.Fatalf("receipt response missing receipt for KAO %s", id)
+			t.Fatalf("receipt response missing metadata receipt for KAO %s", id)
+		}
+		if rcptKAO.GetReceiptEnvelope() == nil {
+			t.Fatalf("receipt response missing typed receipt for KAO %s", id)
 		}
 	}
 }

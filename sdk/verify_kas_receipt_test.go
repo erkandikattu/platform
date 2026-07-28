@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"github.com/opentdf/platform/protocol/go/kas"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const testPolicyBody = "eyJib2R5Ijp7ImRhdGFBdHRyaWJ1dGVzIjpbXX19" // arbitrary base64 policy body
@@ -159,5 +162,83 @@ func TestVerifyKASReceiptMalformed(t *testing.T) {
 func TestVerifyKASReceiptNilKey(t *testing.T) {
 	if _, err := VerifyKASReceipt("x", "y", nil); !errors.Is(err, ErrReceiptMalformed) {
 		t.Fatalf("expected ErrReceiptMalformed for nil key, got %v", err)
+	}
+}
+
+// mkEnvelopeParts returns the base64url receipt + signature pair carried by the
+// typed KASReceiptEnvelope proto field (the same inner values mkEnvelope wraps
+// into the legacy metadata string).
+func mkEnvelopeParts(t *testing.T, key *ecdsa.PrivateKey, r KASReceipt) (string, string) {
+	t.Helper()
+	receiptJSON, err := json.Marshal(r)
+	if err != nil {
+		t.Fatalf("marshal receipt: %v", err)
+	}
+	digest := sha256.Sum256(receiptJSON)
+	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(receiptJSON), base64.RawURLEncoding.EncodeToString(sig)
+}
+
+func TestVerifyRewrapReceiptTypedField(t *testing.T) {
+	key := mkKey(t)
+	rc, sig := mkEnvelopeParts(t, key, validReceipt())
+	result := &kas.KeyAccessRewrapResult{
+		ReceiptEnvelope: &kas.KASReceiptEnvelope{Receipt: rc, Signature: sig},
+	}
+
+	got, err := VerifyRewrapReceipt(result, testPolicyBody, &key.PublicKey)
+	if err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
+	if got == nil || got.Decision != "PERMIT" || got.LogSequenceNumber != 7 {
+		t.Fatalf("unexpected receipt: %+v", got)
+	}
+}
+
+func TestVerifyRewrapReceiptMetadataFallback(t *testing.T) {
+	key := mkKey(t)
+	env := mkEnvelope(t, key, validReceipt())
+	result := &kas.KeyAccessRewrapResult{
+		Metadata: map[string]*structpb.Value{
+			KASReceiptMetadataKey: structpb.NewStringValue(env),
+		},
+	}
+
+	got, err := VerifyRewrapReceipt(result, testPolicyBody, &key.PublicKey)
+	if err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
+	if got == nil || got.Decision != "PERMIT" {
+		t.Fatalf("unexpected receipt from metadata fallback: %+v", got)
+	}
+}
+
+// When both carriers are present the typed field wins: a valid typed field
+// verifies even though the metadata entry is garbage.
+func TestVerifyRewrapReceiptPrefersTypedField(t *testing.T) {
+	key := mkKey(t)
+	rc, sig := mkEnvelopeParts(t, key, validReceipt())
+	result := &kas.KeyAccessRewrapResult{
+		ReceiptEnvelope: &kas.KASReceiptEnvelope{Receipt: rc, Signature: sig},
+		Metadata: map[string]*structpb.Value{
+			KASReceiptMetadataKey: structpb.NewStringValue("garbage-not-a-valid-envelope"),
+		},
+	}
+
+	if _, err := VerifyRewrapReceipt(result, testPolicyBody, &key.PublicKey); err != nil {
+		t.Fatalf("expected typed field to be preferred and verify, got %v", err)
+	}
+}
+
+func TestVerifyRewrapReceiptMissing(t *testing.T) {
+	key := mkKey(t)
+	if _, err := VerifyRewrapReceipt(&kas.KeyAccessRewrapResult{}, testPolicyBody, &key.PublicKey); !errors.Is(err, ErrReceiptMissing) {
+		t.Fatalf("expected ErrReceiptMissing for empty result, got %v", err)
+	}
+	if _, err := VerifyRewrapReceipt(nil, testPolicyBody, &key.PublicKey); !errors.Is(err, ErrReceiptMissing) {
+		t.Fatalf("expected ErrReceiptMissing for nil result, got %v", err)
 	}
 }

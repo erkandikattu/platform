@@ -15,8 +15,8 @@ import (
 	"encoding/pem"
 	"testing"
 
-	otdf "github.com/opentdf/platform/sdk"
 	"github.com/opentdf/platform/lib/hashchain"
+	otdf "github.com/opentdf/platform/sdk"
 	"github.com/opentdf/platform/service/trust"
 	"google.golang.org/protobuf/types/known/structpb"
 )

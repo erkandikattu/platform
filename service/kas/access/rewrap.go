@@ -28,11 +28,11 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/lestrrat-go/jwx/v2/jws"
 	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/opentdf/platform/lib/hashchain"
 	"github.com/opentdf/platform/lib/identifier"
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/entity"
 	kaspb "github.com/opentdf/platform/protocol/go/kas"
-	"github.com/opentdf/platform/lib/hashchain"
 	"github.com/opentdf/platform/service/internal/security"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
@@ -599,7 +599,17 @@ func (p *Provider) addResultsToResponse(ctx context.Context, response *kaspb.Rew
 			// is unchanged.
 			policyHash := hashchain.HashBase64URL([]byte(policyBodies[policyID]))
 			receipt := p.generateReceipt(ctx, policyHash, entityID, decision)
-			kaoResult.Metadata = createKAOMetadata(kaoRes.RequiredObligations, receipt)
+			kaoResult.Metadata = createKAOMetadata(ctx, p.Logger, kaoRes.RequiredObligations, receipt)
+			// Dual-write the receipt into the typed proto field. Clients that
+			// understand it should prefer this over the metadata carriage; the
+			// metadata entry is retained for backward compatibility
+			// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0).
+			if receipt != nil {
+				kaoResult.ReceiptEnvelope = &kaspb.KASReceiptEnvelope{
+					Receipt:   receipt.Receipt,
+					Signature: receipt.Signature,
+				}
+			}
 			policyResults.Results = append(policyResults.Results, kaoResult)
 		}
 		response.Responses = append(response.Responses, policyResults)
@@ -607,14 +617,14 @@ func (p *Provider) addResultsToResponse(ctx context.Context, response *kaspb.Rew
 }
 
 // generateReceipt asks the receipt log to append and sign a decision receipt,
-// returning the base64 envelope to inject into the response metadata. It never
+// returning the structured envelope to dual-write into the response. It never
 // fails the rewrap: when attestation is unavailable or signing errors, it logs
-// and returns an empty string so the receipt is simply omitted.
-func (p *Provider) generateReceipt(ctx context.Context, policyHash, entityID, decision string) string {
+// and returns nil so the receipt is simply omitted.
+func (p *Provider) generateReceipt(ctx context.Context, policyHash, entityID, decision string) *trust.ReceiptEnvelope {
 	if p.ReceiptLog == nil {
-		return ""
+		return nil
 	}
-	receipt, err := p.ReceiptLog.AppendReceipt(hashchain.OperationKASRewrap, policyHash, entityID, decision)
+	env, err := p.ReceiptLog.AppendReceiptEnvelope(hashchain.OperationKASRewrap, policyHash, entityID, decision)
 	if err != nil {
 		// Never let a receipt-path failure surface: log if we can and omit the
 		// receipt. The nil-logger guard keeps this path panic-free so a receipt
@@ -623,9 +633,9 @@ func (p *Provider) generateReceipt(ctx context.Context, policyHash, entityID, de
 		if p.Logger != nil {
 			p.Logger.WarnContext(ctx, "attestable pdp: failed to generate decision receipt", slog.Any("error", err))
 		}
-		return ""
+		return nil
 	}
-	return receipt
+	return &env
 }
 
 // Gets the only value in a singleton map, or an arbitrary value from a map with multiple values.
@@ -1186,7 +1196,7 @@ func failAllKaos(reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest, results 
 		]
       }
 */
-func createKAOMetadata(obligations []string, receipt string) map[string]*structpb.Value {
+func createKAOMetadata(ctx context.Context, log *logger.Logger, obligations []string, receipt *trust.ReceiptEnvelope) map[string]*structpb.Value {
 	metadata := make(map[string]*structpb.Value)
 
 	values := make([]*structpb.Value, len(obligations))
@@ -1198,12 +1208,22 @@ func createKAOMetadata(obligations []string, receipt string) map[string]*structp
 	})
 
 	// Attestable PDP PoC: attach the signed decision receipt when one was
-	// produced. Additive only — an empty receipt (e.g. attestation disabled or
-	// a non-fatal generation failure) omits the key entirely, preserving
-	// identical behavior for clients that ignore metadata
+	// produced. Additive only — a nil receipt (e.g. attestation disabled or a
+	// non-fatal generation failure) omits the key entirely, preserving identical
+	// behavior for clients that ignore metadata. This is the legacy carriage form
+	// kept alongside the typed proto field for backward compatibility
 	// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0).
-	if receipt != "" {
-		metadata[kasReceiptHeader] = structpb.NewStringValue(receipt)
+	if receipt != nil {
+		encoded, err := receipt.Encode()
+		if err != nil {
+			// Non-fatal: omit only the metadata carriage; the typed field still
+			// carries the receipt. Never fail the rewrap.
+			if log != nil {
+				log.WarnContext(ctx, "attestable pdp: failed to encode receipt for metadata", slog.Any("error", err))
+			}
+		} else {
+			metadata[kasReceiptHeader] = structpb.NewStringValue(encoded)
+		}
 	}
 
 	return metadata

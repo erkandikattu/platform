@@ -9,8 +9,8 @@ import (
 	"errors"
 	"testing"
 
-	otdf "github.com/opentdf/platform/sdk"
 	"github.com/opentdf/platform/lib/hashchain"
+	otdf "github.com/opentdf/platform/sdk"
 )
 
 const e2ePolicyBody = "eyJib2R5Ijp7ImRhdGFBdHRyaWJ1dGVzIjpbXX19"

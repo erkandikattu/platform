@@ -214,12 +214,58 @@ message KeyAccessRewrapResult {
     // Present when status="permit"
     // Contains the DEK encrypted with the ephemeral session key
     bytes kas_wrapped_key = 4;
-    
+
     // Error message when rewrap failed
     // Present when status="fail"
     // Human-readable description of the failure reason
     string error = 5;
   }
+
+  // Signed decision receipt for this KAO, in typed form.
+  // Optional: Present only when the KAS is configured to emit receipts.
+  // Dual-written with the legacy metadata["X-KAS-Receipt"] entry for backward
+  // compatibility; clients should prefer this typed field when present.
+  // See CONTRACT-D1-KAS-RECEIPT.
+  KASReceiptEnvelope receipt_envelope = 6;
+}
+
+// KASReceipt documents the typed schema of a signed KAS decision receipt. Its
+// fields mirror lib/hashchain.Receipt one-to-one (CONTRACT-D1-KAS-RECEIPT).
+// This message is informational: the authoritative signed bytes are the
+// base64url canonical JSON carried in KASReceiptEnvelope.receipt. Field names
+// must not diverge from the receipt JSON keys, or the schema documentation and
+// the signed payload drift apart.
+message KASReceipt {
+  // Operation that produced the decision (e.g. "KAS_REWRAP")
+  string operation_type = 1;
+  // base64url(SHA-256(TDF policy body)) binding the receipt to a policy
+  string tdf_policy_hash = 2;
+  // Identifier of the requesting entity
+  string entity_id = 3;
+  // Decision outcome ("PERMIT", "DENY", or "INDETERMINATE")
+  string decision = 4;
+  // RFC3339 UTC timestamp of the decision
+  string timestamp = 5;
+  // Per-KAS-instance, gap-free, monotonically increasing sequence number
+  uint64 log_sequence_number = 6;
+  // Hash of the previous log entry, chaining receipts together
+  string prev_entry_hash = 7;
+  // Identifier of the KAS receipt signing key
+  string kas_key_id = 8;
+  // Public endpoint of the issuing KAS (may be empty if unknown)
+  string kas_url = 9;
+}
+
+// KASReceiptEnvelope carries a signed KAS decision receipt in typed form. The
+// receipt field is base64url(canonical receipt JSON) — the exact bytes covered
+// by the signature — and signature is base64url(ECDSA P-256/SHA-256 DER). A
+// verifier checks the signature over the decoded receipt bytes, then decodes the
+// JSON into a KASReceipt. See CONTRACT-D1-KAS-RECEIPT.
+message KASReceiptEnvelope {
+  // base64url(canonical receipt JSON) - the signed payload
+  string receipt = 1;
+  // base64url(ECDSA P-256/SHA-256 DER signature) over the decoded receipt bytes
+  string signature = 2;
 }
 
 // Result for all KAOs associated with a single policy

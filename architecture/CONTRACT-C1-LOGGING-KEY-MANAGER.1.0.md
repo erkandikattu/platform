@@ -30,12 +30,12 @@ The signing step returns an error (e.g. malformed key). `AppendReceipt` returns 
 
 ### Scenario 3 — PoC 2 reuses the chain (cross-repo)
 
-A Data Harbor engineer copies `service/internal/hashchain` into the Data Harbor repo. Because the package imports only the Go stdlib (`crypto/ecdsa`, `crypto/sha256`, `encoding/*`, `time`), it compiles unchanged and drives an append-only change log with the same continuity guarantees.
+A Data Harbor engineer copies `lib/hashchain` into the Data Harbor repo. Because the package imports only the Go stdlib (`crypto/ecdsa`, `crypto/sha256`, `encoding/*`, `time`), it compiles unchanged and drives an append-only change log with the same continuity guarantees.
 
 ## Interfaces
 
 ```go
-// Package github.com/opentdf/platform/service/internal/hashchain
+// Package github.com/opentdf/platform/lib/hashchain
 // Pure, dependency-light utilities. Reused cross-repo by PoC 2.
 package hashchain
 
@@ -147,7 +147,7 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 ## Dependencies
 
 - `hashchain`: Go stdlib only (`crypto/ecdsa`, `crypto/elliptic`, `crypto/rand`, `crypto/sha256`, `crypto/x509`, `encoding/base64`, `encoding/json`, `errors`, `fmt`). **No** platform-internal imports — this is a hard invariant for cross-repo reuse.
-- `LoggingKeyManager`: `service/internal/hashchain`, `service/trust` types (`KeyManager`, `KeyDetails`, `ProtectedKey`, `Encapsulator`), `service/logger`.
+- `LoggingKeyManager`: `lib/hashchain`, `service/trust` types (`KeyManager`, `KeyDetails`, `ProtectedKey`, `Encapsulator`), `service/logger`.
 - Produces the schema defined by [[CONTRACT-D1-KAS-RECEIPT]].
 
 ## Cross-references
@@ -173,8 +173,8 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 
 ## Implementing Files
 
-- `service/internal/hashchain/hashchain.go` — hash-chain + ECDSA utilities
-- `service/internal/hashchain/hashchain_test.go` — unit + continuity tests
+- `lib/hashchain/hashchain.go` — hash-chain + ECDSA utilities
+- `lib/hashchain/hashchain_test.go` — unit + continuity tests
 - `service/trust/logging_key_manager.go` — wrapper + in-memory log
 - `service/trust/logging_key_manager_test.go` — append/chain/concurrency tests
 

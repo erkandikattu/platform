@@ -1,3 +1,7 @@
+// NOTE: sdk/go.mod and service/go.mod use local replace directives
+// for this module. Drop both replace directives once lib/hashchain
+// is tagged/published to a module proxy.
+
 module github.com/opentdf/platform/sdk
 
 go 1.25.0
@@ -33,6 +37,7 @@ require (
 	github.com/lestrrat-go/httprc v1.0.6 // indirect
 	github.com/lestrrat-go/iter v1.0.2 // indirect
 	github.com/lestrrat-go/option v1.0.1 // indirect
+	github.com/opentdf/platform/lib/hashchain v0.0.0-00010101000000-000000000000
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/rogpeppe/go-internal v1.14.1 // indirect
 	github.com/segmentio/asm v1.2.0 // indirect
@@ -46,3 +51,5 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260401024825-9d38bb4040a9 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+replace github.com/opentdf/platform/lib/hashchain => ../lib/hashchain

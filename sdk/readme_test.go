@@ -115,6 +115,7 @@ func testCodeBlock(t *testing.T, code string) error {
 	// Add replace directives for local modules
 	replacements := []string{
 		"github.com/opentdf/platform/sdk=" + filepath.Join(platformDir, "sdk"),
+		"github.com/opentdf/platform/lib/hashchain=" + filepath.Join(platformDir, "lib/hashchain"),
 		"github.com/opentdf/platform/lib/ocrypto=" + filepath.Join(platformDir, "lib/ocrypto"),
 		"github.com/opentdf/platform/protocol/go=" + filepath.Join(platformDir, "protocol/go"),
 	}

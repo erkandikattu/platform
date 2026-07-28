@@ -9,7 +9,7 @@
 
 ## Why this exists
 
-The whole point of the PoC is that a client can verify a KAS decision **offline** — without calling KAS again. This contract defines the public SDK function that does exactly that: given the receipt envelope from a rewrap response, the TDF policy body the client already holds, and the KAS signing public key (fetched from `.well-known`), it returns `nil` iff the receipt is authentic and bound to that policy. It consumes what [[CONTRACT-C1-LOGGING-KEY-MANAGER]] produces in the shape of [[CONTRACT-D1-KAS-RECEIPT]]. It deliberately does **not** import server internals — it reimplements the small verification core so the SDK stays dependency-clean (the `service/internal/hashchain` package is not importable across modules).
+The whole point of the PoC is that a client can verify a KAS decision **offline** — without calling KAS again. This contract defines the public SDK function that does exactly that: given the receipt envelope from a rewrap response, the TDF policy body the client already holds, and the KAS signing public key (fetched from `.well-known`), it returns `nil` iff the receipt is authentic and bound to that policy. It consumes what [[CONTRACT-C1-LOGGING-KEY-MANAGER]] produces in the shape of [[CONTRACT-D1-KAS-RECEIPT]]. It imports the shared verification primitives from the stdlib-only `lib/hashchain` module (`HashBase64URL`, `VerifySignature`, and the `Receipt` type) rather than reimplementing them, so the SDK and the KAS server share one definition of the hashing/signature core. The SDK still owns the envelope decoding, the policy-hash binding, and its own error sentinels.
 
 ## Who needs this
 
@@ -50,18 +50,19 @@ The caller passes a different TDF policy body than the one the decision was abou
 // It also returns the parsed receipt so callers can inspect decision/sequence.
 func VerifyKASReceipt(receiptMetadataValue, tdfPolicyBody string, kasPublicKey *ecdsa.PublicKey) (*KASReceipt, error)
 
-// KASReceipt mirrors CONTRACT-D1-KAS-RECEIPT (SDK-local copy; no cross-module import).
-type KASReceipt struct {
-    OperationType     string `json:"operation_type"`
-    TDFPolicyHash     string `json:"tdf_policy_hash"`
-    EntityID          string `json:"entity_id"`
-    Decision          string `json:"decision"`
-    Timestamp         string `json:"timestamp"`
-    LogSequenceNumber uint64 `json:"log_sequence_number"`
-    PrevEntryHash     string `json:"prev_entry_hash"`
-    KASKeyID          string `json:"kas_key_id"`
-    KASURL            string `json:"kas_url"` // issuing KAS endpoint; may be empty
-}
+// KASReceipt is the schema in CONTRACT-D1-KAS-RECEIPT. It is a type alias for
+// the canonical hashchain.Receipt so the SDK and KAS server share one definition
+// (the field set/tags below are defined there).
+type KASReceipt = hashchain.Receipt // hashchain.Receipt fields:
+//    OperationType     string `json:"operation_type"`
+//    TDFPolicyHash     string `json:"tdf_policy_hash"`
+//    EntityID          string `json:"entity_id"`
+//    Decision          string `json:"decision"`
+//    Timestamp         string `json:"timestamp"`
+//    LogSequenceNumber uint64 `json:"log_sequence_number"`
+//    PrevEntryHash     string `json:"prev_entry_hash"`
+//    KASKeyID          string `json:"kas_key_id"`
+//    KASURL            string `json:"kas_url"` // issuing KAS endpoint; may be empty
 ```
 
 ## Behavioral Contracts
@@ -89,9 +90,9 @@ All three are exported sentinels for `errors.Is`.
 
 ## Dependencies
 
-- Go stdlib only (`crypto/ecdsa`, `crypto/sha256`, `encoding/base64`, `encoding/json`, `errors`, `fmt`).
+- Go stdlib (`crypto/ecdsa`, `encoding/base64`, `encoding/json`, `errors`, `fmt`) plus the `github.com/opentdf/platform/lib/hashchain` module, which is itself stdlib-only.
 - Consumes the schema in [[CONTRACT-D1-KAS-RECEIPT]] and the signature produced by [[CONTRACT-C1-LOGGING-KEY-MANAGER]].
-- MUST NOT import `service/internal/hashchain` (different module; `internal` visibility). Verification core is reimplemented locally and kept in sync with the schema contract.
+- Imports `lib/hashchain` for the shared verification core (`HashBase64URL`, `VerifySignature`, `Receipt`) instead of reimplementing it. Maps `hashchain.ErrSignatureInvalid` onto the SDK's exported `ErrReceiptSignatureInvalid`, and any signature-decode failure onto `ErrReceiptMalformed`, so the SDK's error contract is unchanged.
 
 ## Cross-references
 
@@ -123,3 +124,4 @@ All three are exported sentinels for `errors.Is`.
 | Version | Date | Change | Migration |
 |---------|------|--------|-----------|
 | 1.0 | 2026-07-20 | Initial contract | — |
+| 1.0 | 2026-07-28 | Implementation now imports the shared `lib/hashchain` module (moved out of `service/internal/`) instead of reimplementing the verification core; `KASReceipt` is a type alias for `hashchain.Receipt`. Public function signature, error sentinels, and behavior unchanged. | None — source-compatible |

@@ -13,7 +13,7 @@ This contract pins the **exact wire shape** of a KAS decision receipt and the en
 
 ## Who needs this
 
-- **`service/internal/hashchain.Receipt`** — the Go struct whose JSON tags define this schema.
+- **`lib/hashchain.Receipt`** — the Go struct whose JSON tags define this schema.
 - **`service/kas/access/rewrap.go`** — injects the envelope under the `X-KAS-Receipt` metadata key (DD1).
 - **`sdk` `VerifyKASReceipt`** — parses envelope + receipt and recomputes the policy hash; see [[CONTRACT-I1-VERIFY-KAS-RECEIPT]].
 - **Future Consumer — PoC 2 Data Harbor** — reuses `operation_type` for a non-rewrap operation without changing the schema.
@@ -106,7 +106,7 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 
 ## Dependencies
 
-- Serialized by `service/internal/hashchain` (`MarshalReceipt`).
+- Serialized by `lib/hashchain` (`MarshalReceipt`).
 - Transported by `KeyAccessRewrapResult.metadata` (existing proto — unchanged).
 - Key published by `service/wellknownconfiguration`.
 
@@ -132,7 +132,7 @@ This is a data contract; runtime errors live with the producer ([[CONTRACT-C1-LO
 
 ## Implementing Files
 
-- `service/internal/hashchain/hashchain.go` — `Receipt` struct + `MarshalReceipt`
+- `lib/hashchain/hashchain.go` — `Receipt` struct + `MarshalReceipt`
 - `service/kas/access/rewrap.go` — envelope injection under `X-KAS-Receipt`
 - `service/kas/kas.go` — well-known key publication
 - `sdk/verify_kas_receipt.go` — envelope/receipt parsing (mirror struct)

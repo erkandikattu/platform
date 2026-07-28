@@ -6,6 +6,7 @@ use (
 	./examples
 	./lib/fixtures
 	./lib/flattening
+	./lib/hashchain
 	./lib/identifier
 	./lib/ocrypto
 	./otdfctl

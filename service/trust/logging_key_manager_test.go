@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/opentdf/platform/service/internal/hashchain"
+	"github.com/opentdf/platform/lib/hashchain"
 )
 
 // testKASURL is the KAS endpoint embedded in receipts by the trust-package tests.

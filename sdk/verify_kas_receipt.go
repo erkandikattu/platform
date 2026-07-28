@@ -5,11 +5,12 @@ package sdk
 
 import (
 	"crypto/ecdsa"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/opentdf/platform/lib/hashchain"
 )
 
 // KASReceiptMetadataKey is the KeyAccessRewrapResult metadata key under which
@@ -29,25 +30,12 @@ var (
 	ErrReceiptPolicyMismatch = errors.New("kas receipt: policy hash mismatch")
 )
 
-// KASReceipt mirrors the signed decision record defined by
-// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0. It is an SDK-local
-// copy: the SDK deliberately does
-// not import service internals (they live in a different module and are
-// internal-scoped), so the schema is kept in sync here by contract.
-type KASReceipt struct {
-	OperationType     string `json:"operation_type"`
-	TDFPolicyHash     string `json:"tdf_policy_hash"`
-	EntityID          string `json:"entity_id"`
-	Decision          string `json:"decision"`
-	Timestamp         string `json:"timestamp"`
-	LogSequenceNumber uint64 `json:"log_sequence_number"`
-	PrevEntryHash     string `json:"prev_entry_hash"`
-	KASKeyID          string `json:"kas_key_id"`
-	// KASURL is the issuing KAS's public endpoint (may be empty on older
-	// receipts or when the KAS could not determine its own URL). It lets a holder
-	// locate which KAS signed the receipt and where to fetch the verifying key.
-	KASURL string `json:"kas_url"`
-}
+// KASReceipt is the signed decision record defined by
+// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0. It is an alias for
+// the canonical hashchain.Receipt type so the SDK and the KAS server share a
+// single schema definition (the package is stdlib-only and importable across
+// modules from lib/hashchain).
+type KASReceipt = hashchain.Receipt
 
 // receiptEnvelope is the value carried under the X-KAS-Receipt metadata key:
 // the metadata string is base64(JSON(envelope)); the two inner fields are
@@ -86,20 +74,20 @@ func VerifyKASReceipt(receiptMetadataValue, tdfPolicyBody string, kasPublicKey *
 		return nil, fmt.Errorf("%w: unmarshal envelope: %w", ErrReceiptMalformed, err)
 	}
 
-	// Layer 2: base64url(receipt_json) and base64url(signature).
+	// Layer 2: base64url(receipt_json).
 	receiptJSON, err := base64.RawURLEncoding.DecodeString(env.Receipt)
 	if err != nil {
 		return nil, fmt.Errorf("%w: decode receipt: %w", ErrReceiptMalformed, err)
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(env.Signature)
-	if err != nil {
-		return nil, fmt.Errorf("%w: decode signature: %w", ErrReceiptMalformed, err)
-	}
 
 	// Verify signature over the exact receipt bytes BEFORE trusting any field.
-	digest := sha256.Sum256(receiptJSON)
-	if !ecdsa.VerifyASN1(kasPublicKey, digest[:], sig) {
-		return nil, ErrReceiptSignatureInvalid
+	// hashchain.VerifySignature decodes the base64url signature internally; map
+	// its result onto the SDK's exported error sentinels.
+	if err := hashchain.VerifySignature(kasPublicKey, receiptJSON, env.Signature); err != nil {
+		if errors.Is(err, hashchain.ErrSignatureInvalid) {
+			return nil, ErrReceiptSignatureInvalid
+		}
+		return nil, fmt.Errorf("%w: decode signature: %w", ErrReceiptMalformed, err)
 	}
 
 	var receipt KASReceipt
@@ -108,18 +96,11 @@ func VerifyKASReceipt(receiptMetadataValue, tdfPolicyBody string, kasPublicKey *
 	}
 
 	// Bind the (authentic) receipt to the policy the caller holds.
-	expectedPolicyHash := hashBase64URL([]byte(tdfPolicyBody))
+	expectedPolicyHash := hashchain.HashBase64URL([]byte(tdfPolicyBody))
 	if receipt.TDFPolicyHash != expectedPolicyHash {
 		return &receipt, fmt.Errorf("%w: expected %s, got %s",
 			ErrReceiptPolicyMismatch, expectedPolicyHash, receipt.TDFPolicyHash)
 	}
 
 	return &receipt, nil
-}
-
-// hashBase64URL returns base64url(SHA-256(data)) with no padding. Must match the
-// server's hashchain.HashBase64URL byte-for-byte.
-func hashBase64URL(data []byte) string {
-	sum := sha256.Sum256(data)
-	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

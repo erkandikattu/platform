@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/opentdf/platform/service/internal/hashchain"
+	"github.com/opentdf/platform/lib/hashchain"
 	"github.com/opentdf/platform/service/logger"
 )
 

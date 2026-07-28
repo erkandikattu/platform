@@ -16,7 +16,7 @@ import (
 	"testing"
 
 	otdf "github.com/opentdf/platform/sdk"
-	"github.com/opentdf/platform/service/internal/hashchain"
+	"github.com/opentdf/platform/lib/hashchain"
 	"github.com/opentdf/platform/service/trust"
 	"google.golang.org/protobuf/types/known/structpb"
 )

@@ -12,8 +12,13 @@ import (
 	"github.com/opentdf/platform/lib/hashchain"
 )
 
-// testKASURL is the KAS endpoint embedded in receipts by the trust-package tests.
-const testKASURL = "https://kas.example.com"
+// testKASURL is the KAS endpoint embedded in receipts by the trust-package
+// tests; testPlatformEndpoint is the platform base serving the well-known
+// document. They differ deliberately — a receipt must carry both.
+const (
+	testKASURL           = "https://kas.example.com/kas"
+	testPlatformEndpoint = "https://platform.example.com"
+)
 
 // stubKeyManager records calls so we can assert delegation.
 type stubKeyManager struct {
@@ -59,7 +64,7 @@ func newSigner(t *testing.T) (*ecdsa.PrivateKey, string) {
 func TestLoggingKeyManagerDelegates(t *testing.T) {
 	stub := &stubKeyManager{}
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(stub, key, kid, testKASURL, nil)
+	m := NewLoggingKeyManager(stub, key, kid, testKASURL, testPlatformEndpoint, nil)
 
 	if m.Name() != "stub" {
 		t.Fatalf("expected delegated name, got %q", m.Name())
@@ -82,7 +87,7 @@ func TestLoggingKeyManagerDelegates(t *testing.T) {
 
 func TestLoggingKeyManagerNilInner(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
 	if _, err := m.Decrypt(context.Background(), nil, nil, nil); !errors.Is(err, ErrNoInnerManager) {
 		t.Fatalf("expected ErrNoInnerManager, got %v", err)
 	}
@@ -90,12 +95,12 @@ func TestLoggingKeyManagerNilInner(t *testing.T) {
 
 func TestAppendReceiptChain(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
 
 	const n = 4
 	for i := range n {
 		policyHash := hashchain.HashBase64URL([]byte("policy"))
-		if _, err := m.AppendReceipt(hashchain.OperationKASRewrap, policyHash, "user", hashchain.DecisionPermit); err != nil {
+		if _, err := m.AppendReceiptEnvelope(hashchain.OperationKASRewrap, policyHash, "user", hashchain.DecisionPermit); err != nil {
 			t.Fatalf("append %d: %v", i, err)
 		}
 	}
@@ -110,6 +115,9 @@ func TestAppendReceiptChain(t *testing.T) {
 	if entries[0].KASURL != testKASURL {
 		t.Fatalf("expected kas_url %q, got %q", testKASURL, entries[0].KASURL)
 	}
+	if entries[0].PlatformEndpoint != testPlatformEndpoint {
+		t.Fatalf("expected platform_endpoint %q, got %q", testPlatformEndpoint, entries[0].PlatformEndpoint)
+	}
 	if err := hashchain.VerifyChainContinuity(entries); err != nil {
 		t.Fatalf("chain continuity: %v", err)
 	}
@@ -117,7 +125,7 @@ func TestAppendReceiptChain(t *testing.T) {
 
 func TestAppendReceiptConcurrent(t *testing.T) {
 	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
+	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
 
 	const goroutines = 16
 	const perG = 32
@@ -127,7 +135,7 @@ func TestAppendReceiptConcurrent(t *testing.T) {
 		go func(_ int) {
 			defer wg.Done()
 			for range perG {
-				_, err := m.AppendReceipt(hashchain.OperationKASRewrap, "h", "u", hashchain.DecisionPermit)
+				_, err := m.AppendReceiptEnvelope(hashchain.OperationKASRewrap, "h", "u", hashchain.DecisionPermit)
 				if err != nil {
 					t.Errorf("append: %v", err)
 				}

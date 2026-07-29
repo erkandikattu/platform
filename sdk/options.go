@@ -230,3 +230,27 @@ func WithLogger(logger *slog.Logger) Option {
 		c.logger = logger
 	}
 }
+
+// WithReceiptVerification enables automatic verification of KAS decision
+// receipts on the decrypt path. Every rewrap result returned by KAS is checked
+// against kasPublicKey — the receipt signature must be authentic, its
+// kas_key_id must match the signing key, and its tdf_policy_hash must match the
+// policy of the TDF being decrypted — before the payload key is reconstructed.
+//
+// Verification is fail-closed: any receipt that fails to verify fails the whole
+// decrypt with an error wrapping ErrReceiptSignatureInvalid,
+// ErrReceiptPolicyMismatch, ErrReceiptKeyIDMismatch or ErrReceiptMalformed. A
+// rewrap result that carries no receipt at all is skipped silently, so a KAS
+// that predates receipt support keeps working unchanged.
+//
+// The key is normally obtained from FetchKASReceiptKey. When this option is not
+// supplied the decrypt path is untouched and no verification is performed.
+//
+// This is an SDK-level option deliberately, with no per-read TDFReaderOption
+// override: whether receipts are enforced is a trust decision for the
+// application, not something an individual read should be able to relax.
+func WithReceiptVerification(kasPublicKey *ecdsa.PublicKey) Option {
+	return func(c *config) {
+		c.receiptVerificationKey = kasPublicKey
+	}
+}

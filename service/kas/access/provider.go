@@ -1,5 +1,5 @@
-// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
-// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 
 package access
 
@@ -39,8 +39,8 @@ type Provider struct {
 	trace.Tracer
 
 	// Attestable PDP PoC
-	// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0,
-	// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0).
+	// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1,
+	// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1).
 	// ReceiptSigningKey signs decision receipts; ReceiptSigningKeyID is its
 	// published thumbprint. ReceiptLog is the per-KAS-instance append-only
 	// hash-chained log that produces the injected receipts. For PoC scope the

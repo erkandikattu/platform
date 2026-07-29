@@ -1,5 +1,5 @@
-// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
-// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 
 package trust
 
@@ -8,9 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -27,25 +25,11 @@ var ErrNoInnerManager = errors.New("trust: logging key manager has no inner key 
 // ReceiptEnvelope is a signed KAS decision receipt in structured form. Receipt
 // is base64url(canonical receipt JSON) and Signature is base64url(DER ECDSA
 // signature) — the same two fields carried by the typed proto
-// kas.KASReceiptEnvelope. The JSON tags define the legacy metadata carriage
-// form produced by Encode. See
-// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0: the metadata string
-// value is base64(JSON(envelope)), and the two inner fields are base64url.
+// kas.KASReceiptEnvelope, which is the sole transport. See
+// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1.
 type ReceiptEnvelope struct {
-	Receipt   string `json:"receipt"`   // base64url(receipt_json)
-	Signature string `json:"signature"` // base64url(DER ECDSA signature)
-}
-
-// Encode returns the legacy metadata carriage form of the envelope:
-// base64(JSON(envelope)), the value injected under the X-KAS-Receipt metadata
-// key of a rewrap result. The typed proto transport carries Receipt and
-// Signature directly and does not use this wrapping.
-func (e ReceiptEnvelope) Encode() (string, error) {
-	envJSON, err := json.Marshal(e)
-	if err != nil {
-		return "", fmt.Errorf("trust: marshal receipt envelope: %w", err)
-	}
-	return base64.StdEncoding.EncodeToString(envJSON), nil
+	Receipt   string // base64url(receipt_json)
+	Signature string // base64url(DER ECDSA signature)
 }
 
 // LoggingKeyManager wraps a trust.KeyManager and hosts the per-KAS-instance,
@@ -58,13 +42,14 @@ func (e ReceiptEnvelope) Encode() (string, error) {
 //
 // The append-only log is an in-memory, mutex-protected slice. This is PoC scope
 // only; production requires a persistent append-only backend (see
-// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0 "Future evolution").
+// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1 "Future evolution").
 type LoggingKeyManager struct {
-	inner        KeyManager
-	signingKey   *ecdsa.PrivateKey
-	signingKeyID string
-	kasURL       string
-	logger       *logger.Logger
+	inner            KeyManager
+	signingKey       *ecdsa.PrivateKey
+	signingKeyID     string
+	kasURL           string
+	platformEndpoint string
+	logger           *logger.Logger
 
 	mu       sync.Mutex
 	log      []hashchain.Receipt
@@ -77,16 +62,22 @@ type LoggingKeyManager struct {
 // wired but receipts are still produced from the rewrap handler); in that case
 // the KeyManager methods return ErrNoInnerManager.
 //
-// kasURL is the KAS's own public endpoint, embedded in every receipt so a
-// holder can locate the issuing KAS and its verifying key. It may be empty when
-// the URL is unknown; receipts then omit kas_url but remain verifiable.
-func NewLoggingKeyManager(inner KeyManager, signingKey *ecdsa.PrivateKey, signingKeyID, kasURL string, l *logger.Logger) *LoggingKeyManager {
+// kasURL is the KAS's own public endpoint, identifying the issuing service.
+// platformEndpoint is the public base URL of the platform hosting that KAS —
+// the origin serving GET /.well-known/opentdf-configuration, where the receipt
+// signing key is published. The two are distinct: kasURL may carry a path
+// (https://host/kas) while the well-known document is served from the platform
+// root, so a verifier resolving a key from a receipt needs platformEndpoint.
+// Either may be empty when unknown; receipts then omit the field but remain
+// verifiable.
+func NewLoggingKeyManager(inner KeyManager, signingKey *ecdsa.PrivateKey, signingKeyID, kasURL, platformEndpoint string, l *logger.Logger) *LoggingKeyManager {
 	return &LoggingKeyManager{
-		inner:        inner,
-		signingKey:   signingKey,
-		signingKeyID: signingKeyID,
-		kasURL:       kasURL,
-		logger:       l,
+		inner:            inner,
+		signingKey:       signingKey,
+		signingKeyID:     signingKeyID,
+		kasURL:           kasURL,
+		platformEndpoint: platformEndpoint,
+		logger:           l,
 	}
 }
 
@@ -142,23 +133,9 @@ func (m *LoggingKeyManager) Close() {
 	}
 }
 
-// AppendReceipt builds the next chained receipt for a single decision, signs
-// it, appends it to the in-memory log, and returns the base64(JSON) envelope to
-// inject into the rewrap response metadata. It is a thin convenience wrapper
-// over AppendReceiptEnvelope for callers that only need the legacy metadata
-// carriage form.
-func (m *LoggingKeyManager) AppendReceipt(operationType, tdfPolicyHash, entityID, decision string) (string, error) {
-	env, err := m.AppendReceiptEnvelope(operationType, tdfPolicyHash, entityID, decision)
-	if err != nil {
-		return "", err
-	}
-	return env.Encode()
-}
-
 // AppendReceiptEnvelope builds the next chained receipt for a single decision,
 // signs it, appends it to the in-memory log, and returns the structured
-// envelope. The rewrap handler uses this form to dual-write the receipt into
-// both the typed proto field and the legacy X-KAS-Receipt metadata entry.
+// envelope the rewrap handler attaches to the typed proto response field.
 //
 // The sequence number and prev-entry-hash chain are maintained per
 // LoggingKeyManager instance (per-KAS-instance) across all decisions — not
@@ -182,6 +159,7 @@ func (m *LoggingKeyManager) AppendReceiptEnvelope(operationType, tdfPolicyHash, 
 		PrevEntryHash:     m.prevHash,
 		KASKeyID:          m.signingKeyID,
 		KASURL:            m.kasURL,
+		PlatformEndpoint:  m.platformEndpoint,
 	}
 
 	receiptJSON, err := hashchain.MarshalReceipt(receipt)

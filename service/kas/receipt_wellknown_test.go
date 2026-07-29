@@ -1,11 +1,12 @@
 package kas
 
 // End-to-end test for the Attestable PDP well-known key publication
-// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0): the PEM KAS
+// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1): the PEM KAS
 // publishes must round-trip back into an *ecdsa.PublicKey that verifies a real
 // receipt. This closes the loop between the producer (kas.go publication +
-// trust.AppendReceipt) and the consumer (sdk.VerifyKASReceipt) through the exact
-// serialized bytes a client fetches from GET /.well-known/opentdf-configuration.
+// trust.AppendReceiptEnvelope) and the consumer (sdk.VerifyRewrapReceipt)
+// through the exact serialized bytes a client fetches from
+// GET /.well-known/opentdf-configuration.
 
 import (
 	"crypto/ecdsa"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/opentdf/platform/lib/hashchain"
+	kaspb "github.com/opentdf/platform/protocol/go/kas"
 	otdf "github.com/opentdf/platform/sdk"
 	"github.com/opentdf/platform/service/trust"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -99,15 +101,21 @@ func TestPublishedWellKnownPEMVerifiesRealReceipt(t *testing.T) {
 
 	// Produce a REAL receipt via the same path the rewrap handler uses, then
 	// verify it with the key recovered from the published PEM.
-	const testKASURL = "https://kas.example.com"
-	log := trust.NewLoggingKeyManager(nil, key, kid, testKASURL, nil)
+	const (
+		testKASURL           = "https://kas.example.com/kas"
+		testPlatformEndpoint = "https://platform.example.com"
+	)
+	log := trust.NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
 	policyHash := hashchain.HashBase64URL([]byte(wellKnownTestPolicyBody))
-	env, err := log.AppendReceipt(hashchain.OperationKASRewrap, policyHash, "maya@example.com", hashchain.DecisionPermit)
+	env, err := log.AppendReceiptEnvelope(hashchain.OperationKASRewrap, policyHash, "maya@example.com", hashchain.DecisionPermit)
 	if err != nil {
 		t.Fatalf("append receipt: %v", err)
 	}
 
-	receipt, err := otdf.VerifyKASReceipt(env, wellKnownTestPolicyBody, parsedPub)
+	result := &kaspb.KeyAccessRewrapResult{
+		ReceiptEnvelope: &kaspb.KASReceiptEnvelope{Receipt: env.Receipt, Signature: env.Signature},
+	}
+	receipt, err := otdf.VerifyRewrapReceipt(result, wellKnownTestPolicyBody, parsedPub)
 	if err != nil {
 		t.Fatalf("verify receipt with published key: %v", err)
 	}
@@ -122,5 +130,10 @@ func TestPublishedWellKnownPEMVerifiesRealReceipt(t *testing.T) {
 	}
 	if receipt.KASURL != testKASURL {
 		t.Fatalf("receipt kas_url %q != published %q", receipt.KASURL, testKASURL)
+	}
+	// This is what makes the receipt self-contained: platform_endpoint names the
+	// origin serving the well-known document this key was just read from.
+	if receipt.PlatformEndpoint != testPlatformEndpoint {
+		t.Fatalf("receipt platform_endpoint %q != %q", receipt.PlatformEndpoint, testPlatformEndpoint)
 	}
 }

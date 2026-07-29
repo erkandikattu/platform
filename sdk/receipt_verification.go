@@ -1,5 +1,5 @@
 // CONTRACT:github.com/opentdf/platform:I1-VERIFY-KAS-RECEIPT.1.0
-// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 
 package sdk
 
@@ -59,13 +59,16 @@ var ErrReceiptKeyNotFound = errors.New("kas receipt: no receipt signing key publ
 //
 // A platform that publishes no receipt signing key yields ErrReceiptKeyNotFound.
 // The returned key is what WithReceiptVerification expects.
-func FetchKASReceiptKey(platformEndpoint string) (*ecdsa.PublicKey, string, error) {
+//
+// The fetch is bounded by wellKnownFetchTimeout on top of whatever deadline ctx
+// already carries, so a caller's shorter deadline still wins.
+func FetchKASReceiptKey(ctx context.Context, platformEndpoint string) (*ecdsa.PublicKey, string, error) {
 	endpoint, err := wellKnownConfigurationURL(platformEndpoint)
 	if err != nil {
 		return nil, "", err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), wellKnownFetchTimeout)
+	ctx, cancel := context.WithTimeout(ctx, wellKnownFetchTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -151,24 +154,4 @@ func parseReceiptSigningKey(configuration map[string]any) (*ecdsa.PublicKey, str
 	}
 
 	return ecPub, kid, nil
-}
-
-// WithReceiptVerification enables automatic verification of KAS decision
-// receipts on the decrypt path. Every rewrap result returned by KAS is checked
-// against kasPublicKey — the receipt signature must be authentic and the
-// receipt's tdf_policy_hash must match the policy of the TDF being decrypted —
-// before the payload key is reconstructed.
-//
-// Verification is fail-closed: any receipt that fails to verify fails the whole
-// decrypt with an error wrapping ErrReceiptSignatureInvalid,
-// ErrReceiptPolicyMismatch or ErrReceiptMalformed. A rewrap result that carries
-// no receipt at all is skipped silently, so a KAS that predates receipt support
-// keeps working unchanged.
-//
-// The key is normally obtained from FetchKASReceiptKey. When this option is not
-// supplied the decrypt path is untouched and no verification is performed.
-func WithReceiptVerification(kasPublicKey *ecdsa.PublicKey) Option {
-	return func(c *config) {
-		c.receiptVerificationKey = kasPublicKey
-	}
 }

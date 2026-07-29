@@ -440,6 +440,9 @@ type TDFSuite struct {
 	// receiptTamper corrupts the emitted signature, simulating a receipt
 	// modified in transit.
 	receiptTamper bool
+	// receiptWrongKID makes the KAS label a correctly-signed receipt with a kid
+	// that is not its signing key's thumbprint.
+	receiptWrongKID bool
 }
 
 type Policy struct {
@@ -1975,6 +1978,40 @@ func (s *TDFSuite) Test_ReceiptVerification_EndToEnd() {
 		s.Require().ErrorIs(err, ErrReceiptSignatureInvalid)
 	})
 
+	s.Run("receipt misdeclaring its signing key fails decrypt", func() {
+		// The signature is valid, but the receipt names a kid that is not the
+		// signing key's thumbprint — so the receipt cannot be used to locate the
+		// key that would verify it.
+		s.receiptWrongKID = true
+		defer func() { s.receiptWrongKID = false }()
+
+		err := decrypt(verifyingSDK)
+		s.Require().Error(err)
+		s.Require().ErrorIs(err, ErrReceiptKeyIDMismatch)
+	})
+
+	s.Run("receipt is self-locating", func() {
+		// A receipt off the wire must, on its own, name the platform publishing
+		// the key that verifies it and the KAS that issued it.
+		readSeeker, err := os.Open(tdfFileName)
+		s.Require().NoError(err)
+		defer func() { s.Require().NoError(readSeeker.Close()) }()
+		r, err := verifyingSDK.LoadTDF(readSeeker)
+		s.Require().NoError(err)
+
+		// The manifest policy is the exact body the rewrap request carries.
+		policyBody := r.manifest.Policy
+		result := s.kases[0].signReceipt(policyBody)
+		s.Require().NotNil(result)
+
+		receipt, err := VerifyRewrapReceipt(
+			&kaspb.KeyAccessRewrapResult{ReceiptEnvelope: result},
+			policyBody, &signingKey.PublicKey)
+		s.Require().NoError(err)
+		s.Require().Equal(s.platformURL, receipt.PlatformEndpoint)
+		s.Require().Equal(s.kases[0].URL, receipt.KASURL)
+	})
+
 	s.Run("no receipt from kas decrypts", func() {
 		// Simulate a KAS that predates receipt support.
 		s.receiptSigningKey = nil
@@ -3274,6 +3311,9 @@ func (f *FakeKas) signReceipt(policyBody string) *kaspb.KASReceiptEnvelope {
 
 	kid, err := hashchain.KeyThumbprint(&f.s.receiptSigningKey.PublicKey)
 	f.s.Require().NoError(err, "receipt key thumbprint")
+	if f.s.receiptWrongKID {
+		kid = "not-this-keys-thumbprint"
+	}
 
 	receiptJSON, err := hashchain.MarshalReceipt(hashchain.Receipt{
 		OperationType:     hashchain.OperationKASRewrap,
@@ -3285,6 +3325,7 @@ func (f *FakeKas) signReceipt(policyBody string) *kaspb.KASReceiptEnvelope {
 		PrevEntryHash:     "",
 		KASKeyID:          kid,
 		KASURL:            f.URL,
+		PlatformEndpoint:  f.s.platformURL,
 	})
 	f.s.Require().NoError(err, "marshal receipt")
 

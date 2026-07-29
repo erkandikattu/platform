@@ -1,5 +1,5 @@
-// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
-// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 //
 // Package hashchain provides the append-only, hash-chained, ECDSA-signed
 // decision-receipt primitives used by the Attestable PDP PoC.
@@ -12,7 +12,7 @@
 //
 // The hashing scheme is SHA-256 with base64url (no padding) encoding
 // everywhere; signatures are ECDSA P-256 over the SHA-256 digest, DER-encoded
-// and base64url-encoded. See CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+// and base64url-encoded. See CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 // for the wire schema.
 package hashchain
 
@@ -47,7 +47,7 @@ const (
 	DecisionIndeterminate = "INDETERMINATE"
 )
 
-// Sentinel errors. Both are matchable with errors.Is.
+// Sentinel errors. All are matchable with errors.Is.
 var (
 	// ErrSignatureInvalid indicates a signature did not verify over the given
 	// receipt bytes. It is distinct from a decode error.
@@ -55,13 +55,23 @@ var (
 	// ErrChainBroken indicates a sequence gap or prev-hash mismatch was found
 	// while verifying chain continuity.
 	ErrChainBroken = errors.New("hashchain: chain continuity broken")
+	// ErrMalformed indicates a receipt envelope or receipt document could not be
+	// decoded (bad base64url or bad JSON).
+	ErrMalformed = errors.New("hashchain: malformed receipt")
+	// ErrPolicyMismatch indicates an authentic receipt's tdf_policy_hash does not
+	// match the policy body the verifier holds.
+	ErrPolicyMismatch = errors.New("hashchain: policy hash mismatch")
+	// ErrKeyIDMismatch indicates an authentic receipt's kas_key_id does not match
+	// the thumbprint of the key that verified its signature — the receipt
+	// misdeclares which key signed it.
+	ErrKeyIDMismatch = errors.New("hashchain: kas key id does not match signing key")
 )
 
 // Receipt is the canonical, signed decision record. Field order here defines
 // the canonical JSON byte sequence that is hashed (for chaining) and signed —
 // changing the field order or JSON tags breaks every existing signature and
 // requires a major version bump of
-// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0.
+// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1.
 type Receipt struct {
 	OperationType     string `json:"operation_type"`
 	TDFPolicyHash     string `json:"tdf_policy_hash"`
@@ -78,9 +88,18 @@ type Receipt struct {
 	// self-asserted by KAS but covered by the signature, so it cannot be altered
 	// undetected; trust still roots in the verifier trusting that KAS's key. MAY
 	// be empty if the KAS could not determine its own URL (receipts remain
-	// verifiable, just not self-locating). Appended last to preserve the
-	// canonical field order of earlier receipts.
+	// verifiable, just not self-locating).
 	KASURL string `json:"kas_url"`
+	// PlatformEndpoint is the public base URL of the platform that hosts the
+	// issuing KAS — the origin serving GET /.well-known/opentdf-configuration,
+	// which is where the receipt signing key is published. This is deliberately
+	// distinct from KASURL: kas_url identifies the KAS *service* (and may carry a
+	// path, e.g. https://host/kas), whereas the well-known document is served
+	// from the platform root. A verifier resolving a key from a receipt needs
+	// this value, not kas_url. MAY be empty when the platform could not determine
+	// its own public hostname; receipts remain verifiable, just not self-locating.
+	// Appended last to preserve the canonical field order of earlier receipts.
+	PlatformEndpoint string `json:"platform_endpoint"`
 }
 
 // HashBase64URL returns base64url(SHA-256(data)) with no padding.
@@ -137,6 +156,70 @@ func VerifySignature(pub *ecdsa.PublicKey, receiptJSON []byte, signatureB64URL s
 		return ErrSignatureInvalid
 	}
 	return nil
+}
+
+// VerifyReceipt verifies a single signed receipt from its two envelope fields
+// and binds it to the policy the caller holds.
+//
+//	receiptB64URL   — base64url(canonical receipt JSON), the exact signed bytes
+//	signatureB64URL — base64url(DER ECDSA P-256/SHA-256 signature)
+//	tdfPolicyBody   — the policy body the verifier holds; must be the same bytes
+//	                  the issuer hashed
+//	pub             — the receipt signing public key
+//
+// The signature is verified over the raw receipt bytes BEFORE any field is
+// decoded and trusted, so a tampered receipt reports ErrSignatureInvalid rather
+// than a downstream mismatch. Once the receipt is known authentic, two bindings
+// are checked: kas_key_id against the thumbprint of pub (ErrKeyIDMismatch), and
+// tdf_policy_hash against SHA-256(tdfPolicyBody) (ErrPolicyMismatch). Both
+// mismatches still return the parsed receipt alongside the error so callers can
+// inspect what was claimed.
+//
+// This is the transport-agnostic verification core: it takes only strings and a
+// public key, so both the platform SDK and out-of-tree verifiers that vendor
+// this package share one implementation. It performs no I/O.
+func VerifyReceipt(receiptB64URL, signatureB64URL, tdfPolicyBody string, pub *ecdsa.PublicKey) (*Receipt, error) {
+	if pub == nil {
+		return nil, fmt.Errorf("%w: nil public key", ErrMalformed)
+	}
+
+	receiptJSON, err := base64.RawURLEncoding.DecodeString(receiptB64URL)
+	if err != nil {
+		return nil, fmt.Errorf("%w: decode receipt: %w", ErrMalformed, err)
+	}
+
+	if err := VerifySignature(pub, receiptJSON, signatureB64URL); err != nil {
+		if errors.Is(err, ErrSignatureInvalid) {
+			return nil, ErrSignatureInvalid
+		}
+		return nil, fmt.Errorf("%w: decode signature: %w", ErrMalformed, err)
+	}
+
+	var receipt Receipt
+	if err := json.Unmarshal(receiptJSON, &receipt); err != nil {
+		return nil, fmt.Errorf("%w: unmarshal receipt: %w", ErrMalformed, err)
+	}
+
+	// The receipt is authentic. Check that it does not misdeclare which key
+	// signed it: kas_key_id is the SPKI thumbprint of the signing key, so it is
+	// derivable from pub without fetching the issuer's published key id.
+	thumbprint, err := KeyThumbprint(pub)
+	if err != nil {
+		return &receipt, fmt.Errorf("%w: compute key thumbprint: %w", ErrMalformed, err)
+	}
+	if receipt.KASKeyID != thumbprint {
+		return &receipt, fmt.Errorf("%w: receipt declares %s, signing key is %s",
+			ErrKeyIDMismatch, receipt.KASKeyID, thumbprint)
+	}
+
+	// Bind the authentic receipt to the policy the caller holds.
+	expectedPolicyHash := HashBase64URL([]byte(tdfPolicyBody))
+	if receipt.TDFPolicyHash != expectedPolicyHash {
+		return &receipt, fmt.Errorf("%w: expected %s, got %s",
+			ErrPolicyMismatch, expectedPolicyHash, receipt.TDFPolicyHash)
+	}
+
+	return &receipt, nil
 }
 
 // VerifyChainContinuity checks that receipts form a valid chain:

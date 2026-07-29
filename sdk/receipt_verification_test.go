@@ -3,6 +3,7 @@
 package sdk
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/opentdf/platform/lib/hashchain"
 	"github.com/opentdf/platform/protocol/go/kas"
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // testPolicyID is the policy id the single-TDF decrypt path always uses
@@ -61,7 +61,7 @@ func TestVerifyRewrapReceiptsValid(t *testing.T) {
 	c := newKASClient(nil, nil, nil, nil, nil, &key.PublicKey)
 
 	requests := []*kas.UnsignedRewrapRequest_WithPolicyRequest{rewrapRequestFor(testPolicyID, testPolicyBody)}
-	response := rewrapResponseFor(resultWithTypedReceipt(t, key, "kao-0", validReceipt()))
+	response := rewrapResponseFor(resultWithTypedReceipt(t, key, "kao-0", validReceipt(t, key)))
 
 	if err := c.verifyRewrapReceipts(response, requests); err != nil {
 		t.Fatalf("expected valid receipt to verify, got %v", err)
@@ -74,7 +74,7 @@ func TestVerifyRewrapReceiptsTampered(t *testing.T) {
 	key := mkKey(t)
 	c := newKASClient(nil, nil, nil, nil, nil, &key.PublicKey)
 
-	result := resultWithTypedReceipt(t, key, "kao-7", validReceipt())
+	result := resultWithTypedReceipt(t, key, "kao-7", validReceipt(t, key))
 
 	// Flip a field in the receipt WITHOUT re-signing.
 	receiptJSON, err := base64.RawURLEncoding.DecodeString(result.GetReceiptEnvelope().GetReceipt())
@@ -126,29 +126,10 @@ func TestVerifyRewrapReceiptsDisabled(t *testing.T) {
 	c := newKASClient(nil, nil, nil, nil, nil, nil)
 
 	requests := []*kas.UnsignedRewrapRequest_WithPolicyRequest{rewrapRequestFor(testPolicyID, "a-completely-different-policy")}
-	response := rewrapResponseFor(resultWithTypedReceipt(t, other, "kao-0", validReceipt())) // signed by the wrong key
+	response := rewrapResponseFor(resultWithTypedReceipt(t, other, "kao-0", validReceipt(t, other)))
 
 	if err := c.verifyRewrapReceipts(response, requests); err != nil {
 		t.Fatalf("expected no verification when disabled, got %v", err)
-	}
-}
-
-// The legacy X-KAS-Receipt metadata carriage must verify identically.
-func TestVerifyRewrapReceiptsMetadataFallback(t *testing.T) {
-	key := mkKey(t)
-	c := newKASClient(nil, nil, nil, nil, nil, &key.PublicKey)
-
-	requests := []*kas.UnsignedRewrapRequest_WithPolicyRequest{rewrapRequestFor(testPolicyID, testPolicyBody)}
-	response := rewrapResponseFor(&kas.KeyAccessRewrapResult{
-		KeyAccessObjectId: "kao-0",
-		Status:            statusPermit,
-		Metadata: map[string]*structpb.Value{
-			KASReceiptMetadataKey: structpb.NewStringValue(mkEnvelope(t, key, validReceipt())),
-		},
-	})
-
-	if err := c.verifyRewrapReceipts(response, requests); err != nil {
-		t.Fatalf("expected legacy metadata receipt to verify, got %v", err)
 	}
 }
 
@@ -158,7 +139,7 @@ func TestVerifyRewrapReceiptsPolicyMismatch(t *testing.T) {
 	c := newKASClient(nil, nil, nil, nil, nil, &key.PublicKey)
 
 	requests := []*kas.UnsignedRewrapRequest_WithPolicyRequest{rewrapRequestFor(testPolicyID, "some-other-tdf-policy-body")}
-	response := rewrapResponseFor(resultWithTypedReceipt(t, key, "kao-0", validReceipt()))
+	response := rewrapResponseFor(resultWithTypedReceipt(t, key, "kao-0", validReceipt(t, key)))
 
 	err := c.verifyRewrapReceipts(response, requests)
 	if !errors.Is(err, ErrReceiptPolicyMismatch) {
@@ -174,8 +155,8 @@ func TestVerifyRewrapReceiptsFailsClosedAcrossKAOs(t *testing.T) {
 	c := newKASClient(nil, nil, nil, nil, nil, &key.PublicKey)
 
 	requests := []*kas.UnsignedRewrapRequest_WithPolicyRequest{rewrapRequestFor(testPolicyID, testPolicyBody)}
-	response := rewrapResponseFor(resultWithTypedReceipt(t, key, "kao-0", validReceipt()),
-		resultWithTypedReceipt(t, other, "kao-1", validReceipt()), // wrong signer
+	response := rewrapResponseFor(resultWithTypedReceipt(t, key, "kao-0", validReceipt(t, key)),
+		resultWithTypedReceipt(t, other, "kao-1", validReceipt(t, key)), // wrong signer
 	)
 
 	err := c.verifyRewrapReceipts(response, requests)
@@ -194,7 +175,7 @@ func TestVerifyRewrapReceiptsMultiplePolicies(t *testing.T) {
 	c := newKASClient(nil, nil, nil, nil, nil, &key.PublicKey)
 
 	const otherPolicyBody = "eyJib2R5Ijp7ImRhdGFBdHRyaWJ1dGVzIjpbIm90aGVyIl19fQ"
-	otherReceipt := validReceipt()
+	otherReceipt := validReceipt(t, key)
 	otherReceipt.TDFPolicyHash = hashchain.HashBase64URL([]byte(otherPolicyBody))
 
 	requests := []*kas.UnsignedRewrapRequest_WithPolicyRequest{
@@ -204,7 +185,7 @@ func TestVerifyRewrapReceiptsMultiplePolicies(t *testing.T) {
 	response := &kas.RewrapResponse{
 		Responses: []*kas.PolicyRewrapResult{
 			{PolicyId: "policy-0", Results: []*kas.KeyAccessRewrapResult{
-				resultWithTypedReceipt(t, key, "kao-0", validReceipt()),
+				resultWithTypedReceipt(t, key, "kao-0", validReceipt(t, key)),
 			}},
 			{PolicyId: "policy-1", Results: []*kas.KeyAccessRewrapResult{
 				resultWithTypedReceipt(t, key, "kao-0", otherReceipt),
@@ -217,7 +198,7 @@ func TestVerifyRewrapReceiptsMultiplePolicies(t *testing.T) {
 	}
 
 	// Swapping the receipts must be caught.
-	response.Responses[1].Results[0] = resultWithTypedReceipt(t, key, "kao-0", validReceipt())
+	response.Responses[1].Results[0] = resultWithTypedReceipt(t, key, "kao-0", validReceipt(t, key))
 	if err := c.verifyRewrapReceipts(response, requests); !errors.Is(err, ErrReceiptPolicyMismatch) {
 		t.Fatalf("expected ErrReceiptPolicyMismatch for a cross-bound receipt, got %v", err)
 	}
@@ -267,7 +248,7 @@ func TestFetchKASReceiptKey(t *testing.T) {
 	}
 	srv := wellKnownServer(t, publishedKeyDocument(t, &key.PublicKey, kid), http.StatusOK)
 
-	got, gotKID, err := FetchKASReceiptKey(srv.URL)
+	got, gotKID, err := FetchKASReceiptKey(context.Background(), srv.URL)
 	if err != nil {
 		t.Fatalf("expected fetch to succeed, got %v", err)
 	}
@@ -279,7 +260,7 @@ func TestFetchKASReceiptKey(t *testing.T) {
 	}
 
 	// The fetched key must actually verify a receipt signed by its private half.
-	rc, sig := mkEnvelopeParts(t, key, validReceipt())
+	rc, sig := mkEnvelopeParts(t, key, validReceipt(t, key))
 	result := &kas.KeyAccessRewrapResult{ReceiptEnvelope: &kas.KASReceiptEnvelope{Receipt: rc, Signature: sig}}
 	if _, err := VerifyRewrapReceipt(result, testPolicyBody, got); err != nil {
 		t.Fatalf("fetched key failed to verify a real receipt: %v", err)
@@ -298,7 +279,7 @@ func TestFetchKASReceiptKeyNotPublished(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := wellKnownServer(t, body, http.StatusOK)
-			if _, _, err := FetchKASReceiptKey(srv.URL); !errors.Is(err, ErrReceiptKeyNotFound) {
+			if _, _, err := FetchKASReceiptKey(context.Background(), srv.URL); !errors.Is(err, ErrReceiptKeyNotFound) {
 				t.Fatalf("expected ErrReceiptKeyNotFound, got %v", err)
 			}
 		})
@@ -313,7 +294,7 @@ func TestFetchKASReceiptKeyMalformedPEM(t *testing.T) {
 		},
 	}}
 	srv := wellKnownServer(t, body, http.StatusOK)
-	if _, _, err := FetchKASReceiptKey(srv.URL); !errors.Is(err, ErrReceiptMalformed) {
+	if _, _, err := FetchKASReceiptKey(context.Background(), srv.URL); !errors.Is(err, ErrReceiptMalformed) {
 		t.Fatalf("expected ErrReceiptMalformed, got %v", err)
 	}
 }
@@ -321,14 +302,14 @@ func TestFetchKASReceiptKeyMalformedPEM(t *testing.T) {
 func TestFetchKASReceiptKeyTransportErrors(t *testing.T) {
 	t.Run("non-200", func(t *testing.T) {
 		srv := wellKnownServer(t, map[string]any{}, http.StatusServiceUnavailable)
-		_, _, err := FetchKASReceiptKey(srv.URL)
+		_, _, err := FetchKASReceiptKey(context.Background(), srv.URL)
 		if err == nil || !strings.Contains(err.Error(), "unexpected status") {
 			t.Fatalf("expected an unexpected-status error, got %v", err)
 		}
 	})
 
 	t.Run("empty endpoint", func(t *testing.T) {
-		if _, _, err := FetchKASReceiptKey("  "); err == nil {
+		if _, _, err := FetchKASReceiptKey(context.Background(), "  "); err == nil {
 			t.Fatal("expected an error for an empty platform endpoint")
 		}
 	})

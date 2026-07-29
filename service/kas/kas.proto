@@ -223,9 +223,7 @@ message KeyAccessRewrapResult {
 
   // Signed decision receipt for this KAO, in typed form.
   // Optional: Present only when the KAS is configured to emit receipts.
-  // Dual-written with the legacy metadata["X-KAS-Receipt"] entry for backward
-  // compatibility; clients should prefer this typed field when present.
-  // See CONTRACT-D1-KAS-RECEIPT.
+  // This is the sole receipt transport. See CONTRACT-D1-KAS-RECEIPT.
   KASReceiptEnvelope receipt_envelope = 6;
 }
 
@@ -250,10 +248,15 @@ message KASReceipt {
   uint64 log_sequence_number = 6;
   // Hash of the previous log entry, chaining receipts together
   string prev_entry_hash = 7;
-  // Identifier of the KAS receipt signing key
+  // Identifier of the KAS receipt signing key (SPKI thumbprint)
   string kas_key_id = 8;
-  // Public endpoint of the issuing KAS (may be empty if unknown)
+  // Public endpoint of the issuing KAS service (may be empty if unknown)
   string kas_url = 9;
+  // Public base URL of the platform hosting the issuing KAS - the origin
+  // serving GET /.well-known/opentdf-configuration, where the receipt signing
+  // key is published. Distinct from kas_url, which identifies the KAS service
+  // and may carry a path. May be empty if unknown.
+  string platform_endpoint = 10;
 }
 
 // KASReceiptEnvelope carries a signed KAS decision receipt in typed form. The

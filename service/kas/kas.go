@@ -1,5 +1,5 @@
-// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
-// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0
+// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+// Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 
 package kas
 
@@ -79,18 +79,21 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 				var kmgrs []string
 
 				// Attestable PDP PoC: generate the ECDSA P-256 receipt signing
-				// key (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
-				// / CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0). Fresh
+				// key (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+				// / CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1). Fresh
 				// per startup, not persisted (PoC scope). A failure here is
 				// non-fatal: receipts are simply not produced.
 				receiptSigningKey, receiptSigningKeyID := setupReceiptSigningKey(srp.Logger)
 				p.ReceiptSigningKey = receiptSigningKey
 				p.ReceiptSigningKeyID = receiptSigningKeyID
 
-				// Attestable PDP PoC: resolve this KAS's public URL once so every
-				// receipt is self-contained (a holder can locate the issuing KAS and
-				// its verifying key). Best-effort; empty on failure.
+				// Attestable PDP PoC: resolve this KAS's public URL and the
+				// platform's public base URL once, so every receipt is
+				// self-contained — a holder can identify the issuing KAS (kas_url)
+				// and locate the well-known document publishing its verifying key
+				// (platform_endpoint). Best-effort; empty on failure.
 				receiptKASURLStr := receiptKASURL(srp, kasCfg)
+				receiptPlatformEndpointStr := receiptPlatformEndpoint(srp)
 
 				if kasCfg.Preview.KeyManagement {
 					srp.Logger.Info("preview feature: key management is enabled")
@@ -126,9 +129,9 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// path the receipt log is constructed as a log host. Receipts
 					// are still produced from the rewrap handler via ReceiptLog;
 					// per-manager Decrypt/DeriveKey interception is deferred here
-					// (see CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
+					// (see CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
 					// "Future evolution").
-					p.ReceiptLog = newReceiptLogHost(receiptSigningKey, receiptSigningKeyID, receiptKASURLStr, srp.Logger)
+					p.ReceiptLog = newReceiptLogHost(receiptSigningKey, receiptSigningKeyID, receiptKASURLStr, receiptPlatformEndpointStr, srp.Logger)
 				} else {
 					// Set up both the legacy CryptoProvider and the new SecurityProvider
 					kasCfg.UpgradeMapToKeyring(srp.OTDF.CryptoProvider)
@@ -141,11 +144,11 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// Attestable PDP PoC: wrap the in-process manager with the
 					// LoggingKeyManager so rewrap-path Decrypt/DeriveKey calls are
 					// intercepted and the same instance hosts the receipt log
-					// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0).
+					// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1).
 					// When no signing key is available, the in-process manager is
 					// registered unwrapped so KAS still serves rewraps (without
 					// receipts).
-					registeredManager, logged := wrapWithReceiptLog(inProcessService, receiptSigningKey, receiptSigningKeyID, receiptKASURLStr, srp.Logger)
+					registeredManager, logged := wrapWithReceiptLog(inProcessService, receiptSigningKey, receiptSigningKeyID, receiptKASURLStr, receiptPlatformEndpointStr, srp.Logger)
 					if logged != nil {
 						p.ReceiptLog = logged
 					}
@@ -173,7 +176,7 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 				// Attestable PDP PoC: publish the receipt signing public key so
 				// clients can fetch it from GET /.well-known/opentdf-configuration
 				// and verify receipts offline
-				// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0).
+				// (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1).
 				publishReceiptSigningKey(receiptSigningKey, receiptSigningKeyID, srp.Logger)
 
 				return p, nil
@@ -210,11 +213,11 @@ func setupReceiptSigningKey(l *logger.Logger) (*ecdsa.PrivateKey, string) {
 // for paths where receipts are produced from the rewrap handler but per-manager
 // interception is not wired. Returns nil when receipts are disabled (no signing
 // key), which leaves Provider.ReceiptLog nil and suppresses receipt generation.
-func newReceiptLogHost(key *ecdsa.PrivateKey, kid, kasURL string, l *logger.Logger) *trust.LoggingKeyManager {
+func newReceiptLogHost(key *ecdsa.PrivateKey, kid, kasURL, platformEndpoint string, l *logger.Logger) *trust.LoggingKeyManager {
 	if key == nil {
 		return nil
 	}
-	return trust.NewLoggingKeyManager(nil, key, kid, kasURL, l)
+	return trust.NewLoggingKeyManager(nil, key, kid, kasURL, platformEndpoint, l)
 }
 
 // wrapWithReceiptLog wraps inner with a LoggingKeyManager when a signing key is
@@ -222,11 +225,11 @@ func newReceiptLogHost(key *ecdsa.PrivateKey, kid, kasURL string, l *logger.Logg
 // instance hosts the receipt log. It returns the manager to register and the
 // receipt log; when receipts are disabled (no signing key) it returns inner
 // unwrapped and a nil log.
-func wrapWithReceiptLog(inner trust.KeyManager, key *ecdsa.PrivateKey, kid, kasURL string, l *logger.Logger) (trust.KeyManager, *trust.LoggingKeyManager) {
+func wrapWithReceiptLog(inner trust.KeyManager, key *ecdsa.PrivateKey, kid, kasURL, platformEndpoint string, l *logger.Logger) (trust.KeyManager, *trust.LoggingKeyManager) {
 	if key == nil {
 		return inner, nil
 	}
-	logged := trust.NewLoggingKeyManager(inner, key, kid, kasURL, l)
+	logged := trust.NewLoggingKeyManager(inner, key, kid, kasURL, platformEndpoint, l)
 	return logged, logged
 }
 
@@ -234,7 +237,7 @@ func wrapWithReceiptLog(inner trust.KeyManager, key *ecdsa.PrivateKey, kid, kasU
 // It is best-effort and non-fatal: on failure it logs and returns an empty
 // string so receipts are still produced (just without kas_url), consistent with
 // the PoC's rule that the receipt path never fails a rewrap
-// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0).
+// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1).
 func receiptKASURL(srp serviceregistry.RegistrationParams, kasCfg access.KASConfig) string {
 	kasURL, err := determineKASURL(srp, kasCfg)
 	if err != nil {
@@ -244,6 +247,36 @@ func receiptKASURL(srp serviceregistry.RegistrationParams, kasCfg access.KASConf
 		return ""
 	}
 	return kasURL.String()
+}
+
+// receiptPlatformEndpoint resolves the platform's public base URL for embedding
+// in receipts. This is the origin that serves
+// GET /.well-known/opentdf-configuration, where the receipt signing key is
+// published — deliberately not the KAS URL, which identifies the KAS service and
+// may carry a path that is not a valid well-known base.
+//
+// It is best-effort and non-fatal: when the platform has no configured public
+// hostname it returns an empty string, so receipts are still produced (just
+// without platform_endpoint), consistent with the PoC's rule that the receipt
+// path never fails a rewrap
+// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1).
+func receiptPlatformEndpoint(srp serviceregistry.RegistrationParams) string {
+	if srp.OTDF == nil {
+		return ""
+	}
+	hostname := strings.TrimSpace(srp.OTDF.PublicHostname)
+	if hostname == "" {
+		if srp.Logger != nil {
+			srp.Logger.Warn("attestable pdp: no public hostname configured; receipts will omit platform_endpoint")
+		}
+		return ""
+	}
+	// PublicHostname is configured without a scheme; receipts carry an absolute
+	// URL so a holder can use the value directly.
+	if !strings.Contains(hostname, "://") {
+		hostname = "https://" + hostname
+	}
+	return hostname
 }
 
 // publishReceiptSigningKey registers the receipt signing public key under the
@@ -272,7 +305,7 @@ func publishReceiptSigningKey(key *ecdsa.PrivateKey, kid string, l *logger.Logge
 // advertises the receipt signing public key. The PEM is a PKIX/SPKI-encoded
 // ECDSA P-256 public key; a client fetches this from
 // GET /.well-known/opentdf-configuration, parses the PEM, and uses the key to
-// verify receipts offline (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.0).
+// verify receipts offline (CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1).
 // The returned map is the single source of truth for the published shape and is
 // exercised end-to-end by the well-known round-trip test.
 func receiptSigningKeyConfig(pub *ecdsa.PublicKey, kid string) (map[string]any, error) {

@@ -1,6 +1,6 @@
-# CONTRACT-github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.0
+# CONTRACT-github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
 
-**Version:** 1.0
+**Version:** 1.1
 **Status:** active
 **Owner:** KAS / Attestable PDP PoC (intern, Virtru Phase 2)
 **Type:** Component
@@ -13,20 +13,20 @@ Virtru's KAS today makes rewrap (access) decisions and records them only in serv
 
 ## Who needs this
 
-- **`service/kas/access/rewrap.go`** (PoC 1, this repo) — calls `AppendReceipt` per key-access-object during `addResultsToResponse` to obtain the signed, chained receipt envelope injected into the rewrap response.
+- **`service/kas/access/rewrap.go`** (PoC 1, this repo) — calls `AppendReceiptEnvelope` per key-access-object during `addResultsToResponse` to obtain the signed, chained receipt envelope set on the rewrap response.
 - **`service/kas/kas.go`** (`NewRegistration`, PoC 1) — constructs the `LoggingKeyManager`, wraps the underlying `trust.KeyManager`, and owns the ECDSA signing key lifecycle.
-- **`sdk` `VerifyKASReceipt`** (PoC 1, indirectly) — verifies the signature/hash produced here; see [[CONTRACT-I1-VERIFY-KAS-RECEIPT]].
+- **`lib/hashchain.VerifyReceipt`** (PoC 1, indirectly) — verifies the signature/hash produced here; see [[CONTRACT-I1-VERIFY-KAS-RECEIPT]].
 - **Future Consumer — PoC 2 Data Harbor** (separate repo) — reuses the `hashchain` package (hash-chain + ECDSA sign/verify) for an Authenticated Change Log. The package MUST have zero dependencies on KAS/trust types.
 
 ## Scenarios (illustrative)
 
 ### Scenario 1 — Maya downloads a TDF and gets a receipt
 
-Maya's client sends a rewrap request. KAS permits access, unwraps the DEK, and — per KAO — calls `AppendReceipt(KAS_REWRAP, policyHash, entityID, "PERMIT", now)`. The `LoggingKeyManager` reserves the next sequence number, links `prev_entry_hash` to the previous log entry, signs the receipt JSON with the KAS ECDSA P-256 key, appends it to its in-memory log, and returns the base64 envelope. rewrap.go injects it under `X-KAS-Receipt`. Maya's SDK later verifies it offline.
+Maya's client sends a rewrap request. KAS permits access, unwraps the DEK, and — per KAO — calls `AppendReceiptEnvelope(KAS_REWRAP, policyHash, entityID, "PERMIT")`. The `LoggingKeyManager` reserves the next sequence number, links `prev_entry_hash` to the previous log entry, stamps the receipt with its `kas_url` and `platform_endpoint`, signs the receipt JSON with the KAS ECDSA P-256 key, appends it to its in-memory log, and returns the structured envelope. rewrap.go sets it on `KeyAccessRewrapResult.receipt_envelope`. Maya's SDK later verifies it offline.
 
 ### Scenario 2 — receipt generation fails, rewrap still succeeds (failure path)
 
-The signing step returns an error (e.g. malformed key). `AppendReceipt` returns a non-nil error and an empty envelope. rewrap.go logs a warning and produces the response **without** a receipt rather than failing the rewrap. Maya still gets her key material; only the attestation is absent. This preserves the "receipt is additive only" constraint.
+The signing step returns an error (e.g. malformed key). `AppendReceiptEnvelope` returns a non-nil error and a zero envelope, and the chain does not advance (no gap). rewrap.go logs a warning and produces the response **without** a receipt rather than failing the rewrap. Maya still gets her key material; only the attestation is absent. This preserves the "receipt is additive only" constraint.
 
 ### Scenario 3 — PoC 2 reuses the chain (cross-repo)
 
@@ -50,6 +50,8 @@ type Receipt struct {
     LogSequenceNumber uint64 `json:"log_sequence_number"`
     PrevEntryHash     string `json:"prev_entry_hash"`
     KASKeyID          string `json:"kas_key_id"`
+    KASURL            string `json:"kas_url"`
+    PlatformEndpoint  string `json:"platform_endpoint"`
 }
 
 const (
@@ -86,6 +88,13 @@ func VerifyChainContinuity(receipts []Receipt) error
 
 // KeyThumbprint returns the KAS key ID: base64url(SHA-256(DER(SubjectPublicKeyInfo))).
 func KeyThumbprint(pub *ecdsa.PublicKey) (string, error)
+
+// VerifyReceipt is the full offline verification of one receipt: decode,
+// check the signature BEFORE trusting any field, then bind the receipt to the
+// policy it claims to be about and to the key that signed it. Owned by
+// CONTRACT-I1-VERIFY-KAS-RECEIPT; it lives here so a verifier needs nothing
+// beyond this package.
+func VerifyReceipt(receiptB64URL, signatureB64URL, tdfPolicyBody string, pub *ecdsa.PublicKey) (*Receipt, error)
 ```
 
 ```go
@@ -94,10 +103,23 @@ func KeyThumbprint(pub *ecdsa.PublicKey) (string, error)
 // append-only receipt log.
 type LoggingKeyManager struct { /* unexported fields */ }
 
+// ReceiptEnvelope is the signed receipt in structured form — the same two
+// strings carried by the typed proto kas.KASReceiptEnvelope.
+type ReceiptEnvelope struct {
+    Receipt   string // base64url(receipt_json)
+    Signature string // base64url(DER ECDSA signature)
+}
+
+// kasURL identifies the issuing KAS service; platformEndpoint is the public
+// base URL of the platform serving the well-known document that publishes the
+// signing key. They are distinct (kasURL may carry a path) and either may be
+// empty when unknown.
 func NewLoggingKeyManager(
     inner KeyManager,
     signingKey *ecdsa.PrivateKey,
     signingKeyID string,
+    kasURL string,
+    platformEndpoint string,
     l *logger.Logger,
 ) *LoggingKeyManager
 
@@ -109,10 +131,11 @@ func (m *LoggingKeyManager) DeriveKey(ctx context.Context, key KeyDetails, ephem
 func (m *LoggingKeyManager) GenerateECSessionKey(ctx context.Context, ephemeralPublicKey string) (Encapsulator, error)
 func (m *LoggingKeyManager) Close()
 
-// AppendReceipt builds the next chained receipt, signs it, appends it to the
-// in-memory log, and returns the base64(JSON) envelope for injection into the
-// rewrap response metadata. See CONTRACT-D1-KAS-RECEIPT for the envelope shape.
-func (m *LoggingKeyManager) AppendReceipt(operationType, tdfPolicyHash, entityID, decision string) (string, error)
+// AppendReceiptEnvelope builds the next chained receipt, signs it, appends it
+// to the in-memory log, and returns the structured envelope the rewrap handler
+// sets on the typed proto response field. See CONTRACT-D1-KAS-RECEIPT for the
+// receipt shape.
+func (m *LoggingKeyManager) AppendReceiptEnvelope(operationType, tdfPolicyHash, entityID, decision string) (ReceiptEnvelope, error)
 
 // Entries returns a defensive copy of the current log (for tests/inspection).
 func (m *LoggingKeyManager) Entries() []hashchain.Receipt
@@ -122,12 +145,14 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 
 | Behavior | Specification |
 |----------|--------------|
-| First `AppendReceipt` | `log_sequence_number == 0`, `prev_entry_hash == ""` |
-| Subsequent `AppendReceipt` | `log_sequence_number` increments by 1; `prev_entry_hash == ComputeReceiptHash(previous receipt JSON)` |
+| First `AppendReceiptEnvelope` | `log_sequence_number == 0`, `prev_entry_hash == ""` |
+| Subsequent `AppendReceiptEnvelope` | `log_sequence_number` increments by 1; `prev_entry_hash == ComputeReceiptHash(previous receipt JSON)` |
 | Chain scope | One chain per `LoggingKeyManager` instance (per-KAS-instance), spanning all rewrap operations — NOT per-KAO or per-request |
-| Concurrent `AppendReceipt` | Safe for concurrent use; sequence numbers are unique and gap-free under contention (mutex-protected) |
+| Concurrent `AppendReceiptEnvelope` | Safe for concurrent use; sequence numbers are unique and gap-free under contention (mutex-protected) |
 | Signature | ECDSA P-256 over SHA-256 of the canonical receipt JSON; DER-encoded, base64url in the envelope |
-| Envelope | base64(JSON `{"receipt": base64url(receipt_json), "signature": base64url(der_sig)}`) |
+| Envelope | `ReceiptEnvelope{Receipt: base64url(receipt_json), Signature: base64url(der_sig)}`, copied field-for-field onto the typed proto message |
+| Endpoint stamping | Every receipt carries the instance's `kasURL` and `platformEndpoint`; empty values are permitted and leave the corresponding JSON field `""` |
+| Failure atomicity | A receipt that fails to marshal or sign does not advance `nextSeq`/`prevHash`, so the chain never contains a gap |
 | `Decrypt` / `DeriveKey` | Delegate to `inner`; identical result and error to the wrapped manager (no behavior change) |
 | `Decrypt`/`DeriveKey` with nil inner | Returns `ErrNoInnerManager` (log-host-only construction) |
 | `GenerateECSessionKey` | Delegates to `inner`; NOT part of the receipt path (design decision 2) |
@@ -142,11 +167,14 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 | `hashchain.ErrSignatureInvalid` | `VerifySignature` signature does not verify | Sentinel; `errors.Is`-matchable |
 | `hashchain.ErrChainBroken` | `VerifyChainContinuity` finds a sequence gap or prev-hash mismatch | Sentinel |
 | `trust.ErrNoInnerManager` | `Decrypt`/`DeriveKey`/`GenerateECSessionKey` called on a log-host-only `LoggingKeyManager` (nil inner) | Sentinel |
+| `hashchain.ErrMalformed` | `VerifyReceipt` cannot decode the envelope or the receipt JSON | Sentinel |
+| `hashchain.ErrPolicyMismatch` | `VerifyReceipt` finds an authentic receipt bound to a different policy | Sentinel |
+| `hashchain.ErrKeyIDMismatch` | `VerifyReceipt` finds a receipt whose `kas_key_id` is not the thumbprint of the key that verified it | Sentinel |
 | wrapped decode error | base64/JSON decode failure inside `VerifySignature` | Wrapped with context, NOT `ErrSignatureInvalid` |
 
 ## Dependencies
 
-- `hashchain`: Go stdlib only (`crypto/ecdsa`, `crypto/elliptic`, `crypto/rand`, `crypto/sha256`, `crypto/x509`, `encoding/base64`, `encoding/json`, `errors`, `fmt`). **No** platform-internal imports — this is a hard invariant for cross-repo reuse.
+- `hashchain`: Go stdlib only (`crypto/ecdsa`, `crypto/elliptic`, `crypto/rand`, `crypto/sha256`, `crypto/x509`, `encoding/base64`, `encoding/json`, `errors`, `fmt`). **No** platform-internal imports — a hard invariant for cross-repo reuse, enforced at build time by `TestPackageImportsStdlibOnly` in `lib/hashchain/import_guard_test.go`.
 - `LoggingKeyManager`: `lib/hashchain`, `service/trust` types (`KeyManager`, `KeyDetails`, `ProtectedKey`, `Encapsulator`), `service/logger`.
 - Produces the schema defined by [[CONTRACT-D1-KAS-RECEIPT]].
 
@@ -162,7 +190,7 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 - **Signing key persistence.** PoC generates a fresh ECDSA key per KAS startup (DD3). Production requires persistent, rotatable key storage; rotation strategy is an open memo question.
 - **Interception breadth.** In the non-preview (default StandardCrypto) path, `Decrypt`/`DeriveKey` are genuinely routed through the wrapper. In the key-management preview path (lazy multi-manager), the `LoggingKeyManager` is constructed as a log host and receipts are still produced from rewrap.go; full per-manager interception there is deferred.
 - **Consistency witness (Component 3).** Optional external log/witness server is out of PoC scope; the hash chain here is the substrate it would attest.
-- **Version bump before production.** The `DecisionIndeterminate` constant was added additively under 1.0 during the PoC because there are no external consumers yet. Before this component ships to any external consumer, cut a **1.1** minor bump to record that addition properly (mirroring [[CONTRACT-D1-KAS-RECEIPT]]); the constant set has been frozen since 2026-07-22, so 1.1 documents the already-shipped shape rather than introducing a new change.
+- **Endpoint sourcing.** `platformEndpoint` comes from the server's configured public hostname; a deployment behind a proxy that rewrites the origin will stamp receipts with a URL clients cannot reach. Production needs an explicit configuration key rather than inference.
 
 ## Cross-repo promotion notes
 
@@ -177,17 +205,21 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 - `lib/hashchain/hashchain_test.go` — unit + continuity tests
 - `service/trust/logging_key_manager.go` — wrapper + in-memory log
 - `service/trust/logging_key_manager_test.go` — append/chain/concurrency tests
+- `service/trust/receipt_e2e_test.go` — producer → wire → SDK verifier round trip
+- `service/kas/kas.go` — signing key lifecycle, `kasURL`/`platformEndpoint` sourcing
 
 ## Test Requirements
 
-- [ ] `AppendReceipt` first entry has seq 0 and empty prev hash
-- [ ] `AppendReceipt` chain continuity across ≥3 entries verifies with `VerifyChainContinuity`
-- [ ] Tampering one field of a logged receipt breaks `VerifySignature`
-- [ ] `VerifyChainContinuity` detects a reordered / gapped chain (`ErrChainBroken`)
-- [ ] Concurrent `AppendReceipt` yields unique, gap-free sequence numbers (`-race`)
-- [ ] `Decrypt`/`DeriveKey` delegate identically to a stub inner manager
-- [ ] `KeyThumbprint` is stable and matches independent recomputation
-- [ ] `hashchain` package imports only stdlib (guarded by review / no-import test)
+- [x] `AppendReceiptEnvelope` first entry has seq 0 and empty prev hash
+- [x] `AppendReceiptEnvelope` chain continuity across ≥3 entries verifies with `VerifyChainContinuity`
+- [x] Tampering one field of a logged receipt breaks `VerifySignature`
+- [x] `VerifyChainContinuity` detects a reordered / gapped chain (`ErrChainBroken`)
+- [x] Concurrent `AppendReceiptEnvelope` yields unique, gap-free sequence numbers (`-race`)
+- [x] `Decrypt`/`DeriveKey` delegate identically to a stub inner manager
+- [x] `KeyThumbprint` is stable and matches independent recomputation
+- [x] `hashchain` package imports only stdlib (build-failing `TestPackageImportsStdlibOnly`)
+- [x] Emitted receipts carry the instance's `kas_url` and `platform_endpoint`
+- [x] A receipt produced here verifies through the SDK off the typed proto field
 
 ## Change History
 
@@ -195,3 +227,4 @@ func (m *LoggingKeyManager) Entries() []hashchain.Receipt
 |---------|------|--------|-----------|
 | 1.0 | 2026-07-20 | Initial contract | — |
 | 1.0 | 2026-07-22 | Add `DecisionIndeterminate` constant (additive; see [[CONTRACT-D1-KAS-RECEIPT]]) | none |
+| 1.1 | 2026-07-29 | Realigns the contract with the implementation, which had drifted. Corrects the `Receipt` struct (was missing `kas_url`) and `NewLoggingKeyManager`'s signature (was documented with 4 params). Records: `platformEndpoint` as a new constructor parameter and receipt field; `AppendReceiptEnvelope`/`ReceiptEnvelope` replacing the string-returning `AppendReceipt` and its `Encode()` helper, both removed with the metadata carriage; `hashchain.VerifyReceipt` and the `ErrMalformed`/`ErrPolicyMismatch`/`ErrKeyIDMismatch` sentinels moved in from the SDK; and the stdlib-only invariant now enforced by a test rather than by review. | Callers of `AppendReceipt` switch to `AppendReceiptEnvelope` and read `.Receipt`/`.Signature` instead of a base64 string; `NewLoggingKeyManager` gains a `platformEndpoint` argument. No external consumers exist. |

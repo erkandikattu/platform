@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -41,6 +42,10 @@ type KASClient struct {
 	// Set this to enable legacy, non-batch rewrap requests
 	supportSingleRewrapEndpoint bool
 	fulfillableObligations      []string
+
+	// Set this to verify the KAS decision receipt attached to every rewrap
+	// result. Nil (the default) disables verification entirely.
+	receiptVerificationKey *ecdsa.PublicKey
 }
 
 type kaoResult struct {
@@ -63,7 +68,7 @@ type additionalRewrapContext struct {
 	Obligations obligationContext `json:"obligations"`
 }
 
-func newKASClient(httpClient *http.Client, options []connect.ClientOption, accessTokenSource auth.AccessTokenSource, sessionKey ocrypto.KeyPair, fulfillableObligations []string) *KASClient {
+func newKASClient(httpClient *http.Client, options []connect.ClientOption, accessTokenSource auth.AccessTokenSource, sessionKey ocrypto.KeyPair, fulfillableObligations []string, receiptVerificationKey *ecdsa.PublicKey) *KASClient {
 	return &KASClient{
 		accessTokenSource:           accessTokenSource,
 		httpClient:                  httpClient,
@@ -71,6 +76,7 @@ func newKASClient(httpClient *http.Client, options []connect.ClientOption, acces
 		sessionKey:                  sessionKey,
 		supportSingleRewrapEndpoint: true,
 		fulfillableObligations:      fulfillableObligations,
+		receiptVerificationKey:      receiptVerificationKey,
 	}
 }
 
@@ -183,10 +189,61 @@ func (k *KASClient) unwrap(ctx context.Context, requests ...*kas.UnsignedRewrapR
 		return nil, fmt.Errorf("error making rewrap request to kas: %w", err)
 	}
 
+	// Verify the KAS decision receipts before any key material is unwrapped.
+	// No-op unless WithReceiptVerification supplied a key.
+	if err := k.verifyRewrapReceipts(response, requests); err != nil {
+		return nil, err
+	}
+
 	if ocrypto.IsECKeyType(k.sessionKey.GetKeyType()) {
 		return k.handleECKeyResponse(response)
 	}
 	return k.handleRSAKeyResponse(response)
+}
+
+// verifyRewrapReceipts checks the signed KAS decision receipt attached to every
+// result in a rewrap response, binding each one to the policy body the client
+// sent for that policy. It is a no-op unless WithReceiptVerification supplied a
+// key.
+//
+// Verification is fail-closed: the first receipt that fails to verify aborts the
+// whole unwrap, so a tampered receipt can never be routed around via another KAO
+// or split. The one tolerated case is a result carrying no receipt at all
+// (ErrReceiptMissing), which is how a KAS predating receipt support responds —
+// those are skipped so decrypt keeps working against older servers.
+func (k *KASClient) verifyRewrapReceipts(response *kas.RewrapResponse, requests []*kas.UnsignedRewrapRequest_WithPolicyRequest) error {
+	if k.receiptVerificationKey == nil {
+		return nil
+	}
+
+	// The receipt binds to the policy body, which only the request carries.
+	policyBodies := make(map[string]string, len(requests))
+	for _, req := range requests {
+		policyBodies[req.GetPolicy().GetId()] = req.GetPolicy().GetBody()
+	}
+
+	for _, policyResult := range response.GetResponses() {
+		policyID := policyResult.GetPolicyId()
+		policyBody, ok := policyBodies[policyID]
+		if !ok {
+			// Nothing to bind against; the response references a policy we did
+			// not ask about.
+			continue
+		}
+		for _, kao := range policyResult.GetResults() {
+			_, err := VerifyRewrapReceipt(kao, policyBody, k.receiptVerificationKey)
+			switch {
+			case err == nil:
+			case errors.Is(err, ErrReceiptMissing):
+				// KAS did not claim receipt support for this result.
+			default:
+				return fmt.Errorf("kas receipt verification failed for key access object %q (policy %q): %w",
+					kao.GetKeyAccessObjectId(), policyID, err)
+			}
+		}
+	}
+
+	return nil
 }
 
 func (k *KASClient) handleECKeyResponse(response *kas.RewrapResponse) (map[string][]kaoResult, error) {

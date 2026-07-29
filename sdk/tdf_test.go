@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -33,6 +34,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/opentdf/platform/lib/hashchain"
 	"github.com/opentdf/platform/lib/ocrypto"
 	kaspb "github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
@@ -426,9 +428,18 @@ type keyInfo struct {
 type TDFSuite struct {
 	suite.Suite
 	sdk              *SDK
+	platformURL      string
 	kases            []FakeKas
 	kasTestURLLookup map[string]string
 	fakeWellKnown    map[string]interface{}
+
+	// Attestable PDP: when receiptSigningKey is non-nil every FakeKas attaches a
+	// signed decision receipt to each rewrap result, the way a real KAS does.
+	// Nil (the default) means no receipts, so every other test is unaffected.
+	receiptSigningKey *ecdsa.PrivateKey
+	// receiptTamper corrupts the emitted signature, simulating a receipt
+	// modified in transit.
+	receiptTamper bool
 }
 
 type Policy struct {
@@ -1884,6 +1895,102 @@ func (s *TDFSuite) Test_DefaultTDF() {
 	}
 }
 
+// Test_ReceiptVerification_EndToEnd is the full Attestable PDP loop through a
+// real decrypt: KAS signs a receipt per rewrap result, the SDK verifies it, and
+// only then is the payload key reconstructed.
+// CONTRACT:github.com/opentdf/platform:I1-VERIFY-KAS-RECEIPT.1.0
+func (s *TDFSuite) Test_ReceiptVerification_EndToEnd() {
+	signingKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	s.Require().NoError(err)
+
+	// Turn on receipt emission for the fake KAS instances for this test only.
+	s.receiptSigningKey = signingKey
+	defer func() {
+		s.receiptSigningKey = nil
+		s.receiptTamper = false
+	}()
+
+	ats := getTokenSource(s.T())
+	verifyingSDK, err := New(
+		s.platformURL,
+		WithClientCredentials("test", "test", nil),
+		withCustomAccessTokenSource(&ats),
+		WithTokenEndpoint("http://localhost:65432/auth/token"),
+		WithInsecurePlaintextConn(),
+		WithReceiptVerification(&signingKey.PublicKey),
+	)
+	s.Require().NoError(err)
+
+	const plainTextFileName = "receipt-verification.txt"
+	const tdfFileName = plainTextFileName + ".tdf"
+	defer func() {
+		_ = os.Remove(plainTextFileName)
+		_ = os.Remove(tdfFileName)
+	}()
+
+	kasInfoList := make([]KASInfo, len(s.kases))
+	for i, ki := range s.kases {
+		kasInfoList[i] = ki.KASInfo
+		kasInfoList[i].PublicKey = ""
+	}
+	kasInfoList[0].Default = true
+
+	s.testEncrypt(s.sdk, []TDFOption{WithKasInformation(kasInfoList[0])}, plainTextFileName, tdfFileName, tdfTest{
+		n:           "receipt-verification",
+		fileSize:    5,
+		tdfFileSize: 1560,
+		checksum:    "ed968e840d10d2d313a870bc131a4e2c311d7ad09bdf32b3418147221f51a6e2",
+	})
+
+	decrypt := func(sdk *SDK) error {
+		readSeeker, err := os.Open(tdfFileName)
+		s.Require().NoError(err)
+		defer func() { s.Require().NoError(readSeeker.Close()) }()
+
+		r, err := sdk.LoadTDF(readSeeker)
+		s.Require().NoError(err)
+		_, err = r.WriteTo(io.Discard)
+		return err
+	}
+
+	s.Run("valid receipt decrypts", func() {
+		// The SDK-level option must reach the reader config.
+		readSeeker, err := os.Open(tdfFileName)
+		s.Require().NoError(err)
+		defer func() { s.Require().NoError(readSeeker.Close()) }()
+		r, err := verifyingSDK.LoadTDF(readSeeker)
+		s.Require().NoError(err)
+		s.Require().Equal(&signingKey.PublicKey, r.config.receiptVerificationKey)
+
+		_, err = r.WriteTo(io.Discard)
+		s.Require().NoError(err, "a valid receipt must not block decrypt")
+	})
+
+	s.Run("tampered receipt fails decrypt", func() {
+		s.receiptTamper = true
+		defer func() { s.receiptTamper = false }()
+
+		err := decrypt(verifyingSDK)
+		s.Require().Error(err)
+		s.Require().ErrorIs(err, ErrReceiptSignatureInvalid)
+	})
+
+	s.Run("no receipt from kas decrypts", func() {
+		// Simulate a KAS that predates receipt support.
+		s.receiptSigningKey = nil
+		defer func() { s.receiptSigningKey = signingKey }()
+
+		s.Require().NoError(decrypt(verifyingSDK), "a receipt-less KAS must not break decrypt")
+	})
+
+	s.Run("verification disabled ignores a tampered receipt", func() {
+		s.receiptTamper = true
+		defer func() { s.receiptTamper = false }()
+
+		s.Require().NoError(decrypt(s.sdk), "the default SDK must not verify receipts")
+	})
+}
+
 func (s *TDFSuite) Test_MixedBaseKeyTest() {
 	baseKey := createTestBaseKeyMap(&s.Suite, policy.Algorithm_ALGORITHM_RSA_2048, baseKeyKID, mockRSAPublicKey1, s.kasTestURLLookup[baseKeyURL])
 	s.fakeWellKnown = createWellKnown(baseKey)
@@ -2875,6 +2982,7 @@ func (s *TDFSuite) startBackend() {
 	)
 	s.Require().NoError(err)
 	s.sdk = sdk
+	s.platformURL = sdkPlatformURL
 }
 
 type FakeWellKnown struct {
@@ -3146,11 +3254,52 @@ func (f *FakeKas) getRewrapResponse(rewrapRequest string, fulfillableObligations
 				KeyAccessObjectId: kaoReq.GetKeyAccessObjectId(),
 				Metadata:          createMetadataWithObligations(requiredObligations),
 			}
+			kaoResult.ReceiptEnvelope = f.signReceipt(req.GetPolicy().GetBody())
 			results.Results = append(results.Results, kaoResult)
 		}
 	}
 
 	return resp
+}
+
+// signReceipt produces the signed decision receipt a real KAS attaches to a
+// rewrap result, bound to the policy body it just decided on. It mirrors the
+// producer side (service/trust.LoggingKeyManager) using the same stdlib-only
+// hashchain primitives, without pulling the service module into the SDK's
+// dependency graph. Returns nil unless the suite enabled receipts.
+func (f *FakeKas) signReceipt(policyBody string) *kaspb.KASReceiptEnvelope {
+	if f.s.receiptSigningKey == nil {
+		return nil
+	}
+
+	kid, err := hashchain.KeyThumbprint(&f.s.receiptSigningKey.PublicKey)
+	f.s.Require().NoError(err, "receipt key thumbprint")
+
+	receiptJSON, err := hashchain.MarshalReceipt(hashchain.Receipt{
+		OperationType:     hashchain.OperationKASRewrap,
+		TDFPolicyHash:     hashchain.HashBase64URL([]byte(policyBody)),
+		EntityID:          "test@example.com",
+		Decision:          hashchain.DecisionPermit,
+		Timestamp:         "2026-07-29T00:00:00Z",
+		LogSequenceNumber: 0,
+		PrevEntryHash:     "",
+		KASKeyID:          kid,
+		KASURL:            f.URL,
+	})
+	f.s.Require().NoError(err, "marshal receipt")
+
+	signature, err := hashchain.SignReceipt(f.s.receiptSigningKey, receiptJSON)
+	f.s.Require().NoError(err, "sign receipt")
+
+	if f.s.receiptTamper {
+		// Corrupt the signature the way a man in the middle would.
+		signature = base64.RawURLEncoding.EncodeToString([]byte("tampered-signature-bytes-0000"))
+	}
+
+	return &kaspb.KASReceiptEnvelope{
+		Receipt:   base64.RawURLEncoding.EncodeToString(receiptJSON),
+		Signature: signature,
+	}
 }
 
 func (s *TDFSuite) checkPolicyObligations(obligationsMap map[string]string, req *kaspb.UnsignedRewrapRequest_WithPolicyRequest) []string {

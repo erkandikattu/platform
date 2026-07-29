@@ -71,7 +71,7 @@ func TestCreatingRequest(t *testing.T) {
 	kasKey, err := ocrypto.NewRSAKeyPair(tdf3KeySize)
 	require.NoError(t, err, "error creating RSA Key")
 
-	client := newKASClient(nil, options, tokenSource, &kasKey, []string{})
+	client := newKASClient(nil, options, tokenSource, &kasKey, []string{}, nil)
 	require.NoError(t, err)
 
 	keyAccess := []*kaspb.UnsignedRewrapRequest_WithPolicyRequest{
@@ -396,7 +396,7 @@ func TestKasKeyCache_Expiration(t *testing.T) {
 }
 
 func Test_newConnectRewrapRequest(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, []string{"https://example.com/attr/attr1/value/val1"})
+	c := newKASClient(nil, nil, nil, nil, []string{"https://example.com/attr/attr1/value/val1"}, nil)
 	req, err := c.newConnectRewrapRequest(&kaspb.RewrapRequest{})
 	require.NoError(t, err)
 	actualHeader := req.Header().Get(additionalRewrapContextHeader)
@@ -411,7 +411,7 @@ func Test_newConnectRewrapRequest(t *testing.T) {
 }
 
 func Test_retrieveObligationsFromMetadata(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, nil)
 	metadata := createMetadataWithObligations([]string{
 		"https://example.com/attr/attr1/value/val1",
 		"https://example.com/attr/attr2/value/val2",
@@ -424,13 +424,13 @@ func Test_retrieveObligationsFromMetadata(t *testing.T) {
 }
 
 func Test_retrieveObligationsFromMetadata_NoObligations(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, nil)
 	fqns := c.retrieveObligationsFromMetadata(createMetadataWithObligations(nil))
 	require.Empty(t, fqns)
 }
 
 func Test_retrieveObligationsFromMetadata_NotListValue(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, nil)
 	metadata := make(map[string]*structpb.Value)
 	metadata[triggeredObligationsHeader] = &structpb.Value{
 		Kind: &structpb.Value_BoolValue{
@@ -442,7 +442,7 @@ func Test_retrieveObligationsFromMetadata_NotListValue(t *testing.T) {
 }
 
 func Test_retrieveObligationsFromMetadata_EmptyList(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, nil)
 	metadata := make(map[string]*structpb.Value)
 	metadata[triggeredObligationsHeader] = &structpb.Value{
 		Kind: &structpb.Value_ListValue{
@@ -454,7 +454,7 @@ func Test_retrieveObligationsFromMetadata_EmptyList(t *testing.T) {
 }
 
 func Test_processRSAResponse(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, nil)
 
 	// Create a mock AsymDecryption
 	mockPrivateKey, err := ocrypto.NewRSAKeyPair(2048)
@@ -544,7 +544,7 @@ func Test_processRSAResponse(t *testing.T) {
 }
 
 func Test_processECResponse(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, nil)
 
 	// 1. Set up keys for encryption
 	kasPublicKey, err := ocrypto.NewECKeyPair(ocrypto.ECCModeSecp256r1)

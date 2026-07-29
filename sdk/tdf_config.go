@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"net"
@@ -273,6 +274,11 @@ type TDFReaderConfig struct {
 	ignoreAllowList           bool      // If true, the kasAllowlist will be ignored, and all KAS URLs will be allowed
 	fulfillableObligationFQNs []string
 	maxManifestSize           int64
+
+	// receiptVerificationKey enables KAS receipt verification on the decrypt
+	// path. It is populated from the SDK-level WithReceiptVerification option in
+	// LoadTDF; there is deliberately no per-read TDFReaderOption for it.
+	receiptVerificationKey *ecdsa.PublicKey
 }
 
 type AllowList map[string]bool

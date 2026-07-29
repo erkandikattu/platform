@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"crypto/ecdsa"
 	"crypto/rsa"
 	"crypto/tls"
 	"log/slog"
@@ -44,6 +45,7 @@ type config struct {
 	shouldValidatePlatformConnectivity bool
 	fulfillableObligationFQNs          []string
 	logger                             *slog.Logger
+	receiptVerificationKey             *ecdsa.PublicKey
 }
 
 // Options specific to TDF protocol features

@@ -1901,7 +1901,7 @@ func (s *TDFSuite) Test_DefaultTDF() {
 // Test_ReceiptVerification_EndToEnd is the full Attestable PDP loop through a
 // real decrypt: KAS signs a receipt per rewrap result, the SDK verifies it, and
 // only then is the payload key reconstructed.
-// CONTRACT:github.com/opentdf/platform:I1-VERIFY-KAS-RECEIPT.1.0
+// CONTRACT:github.com/opentdf/platform:I1-VERIFY-KAS-RECEIPT.1.1
 func (s *TDFSuite) Test_ReceiptVerification_EndToEnd() {
 	signingKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	s.Require().NoError(err)

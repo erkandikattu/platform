@@ -1,6 +1,6 @@
-# CONTRACT-github.com/opentdf/platform:I1-VERIFY-KAS-RECEIPT.1.0
+# CONTRACT-github.com/opentdf/platform:I1-VERIFY-KAS-RECEIPT.1.1
 
-**Version:** 1.0
+**Version:** 1.1
 **Status:** active
 **Owner:** OpenTDF Go SDK / Attestable PDP PoC (intern, Virtru Phase 2)
 **Type:** Interface
@@ -16,7 +16,7 @@ The check itself is `hashchain.VerifyReceipt`, in the same stdlib-only module th
 ## Who needs this
 
 - **SDK consumers / application developers** — enable `sdk.WithReceiptVerification(key)` for automatic verification, or call `VerifyRewrapReceipt` directly for manual control.
-- **Verifiers outside the SDK** — call `hashchain.VerifyReceipt` with the two envelope strings; no SDK dependency required.
+- **Verifiers outside the SDK** — call `hashchain.VerifyReceipt` with the two envelope strings, or `hashchain.VerifyEnvelope` when they hold a `hashchain.Envelope`; no SDK dependency required.
 - **PoC 1 tests** — happy-path, tamper-detection, policy-mismatch, and kid-mismatch tests target these functions directly.
 - **Future Consumer — Data Harbor frontend/backend (PoC 2)** — an open memo question is *where* verification belongs; `hashchain.VerifyReceipt` is the reference implementation of the check.
 
@@ -68,12 +68,29 @@ Maya points the same verifying SDK at a KAS that predates receipt support. Rewra
 // diagnostics.
 func VerifyReceipt(receiptB64URL, signatureB64URL, tdfPolicyBody string, pub *ecdsa.PublicKey) (*Receipt, error)
 
+// VerifyEnvelope verifies a receipt held as a hashchain.Envelope — the struct
+// form of the same two strings, and what hashchain.Signer returns. It is
+// exactly VerifyReceipt(env.Receipt, env.Signature, tdfPolicyBody, pub),
+// including the error taxonomy and the ordering guarantee; it exists so that
+// the verifying call is the direct mirror of the producing one
+// (see [[CONTRACT-C1-LOGGING-KEY-MANAGER]] for Signer and Envelope) rather than
+// requiring the caller to destructure the envelope by hand.
+func VerifyEnvelope(env Envelope, tdfPolicyBody string, pub *ecdsa.PublicKey) (*Receipt, error)
+
 var (
     ErrSignatureInvalid = errors.New("hashchain: signature verification failed")
     ErrMalformed        = errors.New("hashchain: malformed receipt")
     ErrPolicyMismatch   = errors.New("hashchain: policy hash mismatch")
     ErrKeyIDMismatch    = errors.New("hashchain: kas key id does not match signing key")
 )
+```
+
+`VerifyEnvelope` completes a self-contained round trip inside `lib/hashchain`, with no SDK, proto, or transport involved:
+
+```go
+signer, _ := hashchain.NewSigner(priv, kasURL, platformEndpoint)
+env, _, _ := signer.SignPolicyBody(hashchain.OperationKASRewrap, policyBody, entityID, hashchain.DecisionPermit)
+receipt, err := hashchain.VerifyEnvelope(env, string(policyBody), &priv.PublicKey)
 ```
 
 ```go
@@ -137,6 +154,7 @@ func WithReceiptVerification(kasPublicKey *ecdsa.PublicKey) Option
 | Malformed envelope / receipt (bad base64, bad JSON) | Returns `ErrReceiptMalformed` (wrapped with detail) |
 | Nil public key | Returns `ErrReceiptMalformed` rather than panicking |
 | Verification order | Signature is verified **before** any field is read, so a tampered receipt reports tamper rather than a downstream binding mismatch |
+| `VerifyEnvelope` equivalence | Exactly `VerifyReceipt(env.Receipt, env.Signature, tdfPolicyBody, pub)` — same result, same sentinels, same ordering. It is a spelling of the same check, not a second one, and MUST NOT diverge |
 | No network | Pure/offline; performs no I/O |
 | Hash/sig algorithms | SHA-256, base64url(no pad); ECDSA P-256 DER — must match [[CONTRACT-D1-KAS-RECEIPT]] exactly |
 | Determinism | Same inputs → same result |
@@ -182,7 +200,7 @@ These are the known gaps between the PoC surface and a production one. None are 
 - **Self-contained resolution.** A receipt now carries everything needed to verify it (`platform_endpoint`, `kas_key_id`), but no function walks that path: a caller still fetches the key separately and hands it in. A `VerifyReceiptSelfContained(receipt)` that reads `platform_endpoint`, fetches the well-known key, and verifies would close the loop — and needs a trust policy first (which endpoints may a receipt point at?), since blindly fetching a key named by the artifact you are verifying is circular unless the endpoint is pinned or allow-listed. That design question is why it is deferred rather than built.
 - **`WithReceiptVerificationFromWellKnown()`.** The option takes an explicit key rather than fetching one implicitly, to keep the decision to trust a key in the caller's hands. A variant that fetches from the SDK's own platform endpoint at construction time is the obvious ergonomic next step, and is safe in a way the self-contained resolver is not — the endpoint comes from the caller's SDK config, not from the receipt.
 - **Surfacing the verified receipt.** Verification currently discards the parsed receipt on the decrypt path. A `Reader.Receipts()` accessor exposing decision, sequence number, and endpoints would let callers log or persist the proof, rather than only learning that verification passed.
-- **Chain verification.** This verifies a single receipt. `hashchain.VerifyChainContinuity` exists but nothing on the wire lets a client collect a contiguous run of receipts to feed it — see the chain-export note in [[CONTRACT-D1-KAS-RECEIPT]]. Both halves are needed together.
+- **Chain verification.** This verifies a single receipt. `hashchain.VerifyChainContinuity` exists, and `hashchain.Signer` now maintains the chain that would feed it, but nothing on the wire lets a client collect a contiguous run of receipts — see the chain-export note in [[CONTRACT-D1-KAS-RECEIPT]]. The missing half is transport, not verification logic.
 - **Key rotation / kid selection.** `FetchKASReceiptKey` returns a single current key and its kid. A client holding receipts signed under a rotated key will need a kid→key map; the receipt already carries `kas_key_id` to support this.
 - **Placement (Data Harbor).** Whether verification runs frontend vs backend in PoC 2 is an open memo question; `hashchain.VerifyReceipt` is transport/host agnostic and carries no SDK dependency, so either placement works.
 
@@ -190,6 +208,9 @@ These are the known gaps between the PoC surface and a production one. None are 
 
 - `lib/hashchain/hashchain.go` — `VerifyReceipt` and the shared sentinels (pure, no I/O, stdlib only)
 - `lib/hashchain/hashchain_test.go` — happy / tamper / wrong-key / policy-mismatch / kid-mismatch / malformed / ordering tests
+- `lib/hashchain/signer.go` — `VerifyEnvelope` (the `Signer`/`Envelope` producing surface it mirrors is owned by [[CONTRACT-C1-LOGGING-KEY-MANAGER]])
+- `lib/hashchain/signer_test.go` — `VerifyEnvelope` round-trip and error-taxonomy tests
+- `lib/hashchain/example_test.go` — runnable godoc examples for the sign→verify round trip
 - `sdk/verify_kas_receipt.go` — `VerifyRewrapReceipt`, `KASReceipt`, the SDK error aliases
 - `sdk/verify_kas_receipt_test.go` — proto-transport and error-aliasing tests
 - `sdk/receipt_verification.go` — `FetchKASReceiptKey`, `ErrReceiptKeyNotFound`
@@ -209,6 +230,10 @@ These are the known gaps between the PoC surface and a production one. None are 
 - [x] Signature checked before bindings (tampered + wrong-policy reports tamper)
 - [x] SDK sentinels are `errors.Is`-matchable against both the SDK and `hashchain` names
 - [x] `lib/hashchain` still imports only stdlib after the core moved in
+- [x] `VerifyEnvelope` accepts what `Signer.Sign` produces, with no SDK or transport in between
+- [x] `VerifyEnvelope` yields `ErrPolicyMismatch` for a different policy body and `ErrSignatureInvalid` for a wrong key — the same sentinels `VerifyReceipt` yields
+- [x] A `DENY` receipt verifies successfully (verification attests authenticity, not permission)
+- [x] The godoc example demonstrating the round trip compiles and produces its declared output
 - [x] Decrypt with verification enabled and a valid receipt succeeds
 - [x] Decrypt with verification enabled and a tampered receipt fails with `ErrReceiptSignatureInvalid`
 - [x] Decrypt with verification enabled and a mislabeled kid fails with `ErrReceiptKeyIDMismatch`
@@ -226,3 +251,4 @@ These are the known gaps between the PoC surface and a production one. None are 
 | 1.0 | 2026-07-28 | Implementation now imports the shared `lib/hashchain` module (moved out of `service/internal/`) instead of reimplementing the verification core; `KASReceipt` is a type alias for `hashchain.Receipt`. Public function signature, error sentinels, and behavior unchanged. | None — source-compatible |
 | 1.0 | 2026-07-29 | Added the ergonomics layer: `FetchKASReceiptKey`, the `WithReceiptVerification` SDK option, and automatic fail-closed verification on the decrypt path (single read and bulk). Documented `VerifyRewrapReceipt`, `ErrReceiptMissing`, and `ErrReceiptKeyNotFound`. | None — purely additive |
 | 1.0 | 2026-07-29 | **Breaking, PoC-internal.** The verification core moved from the SDK into `lib/hashchain` as `VerifyReceipt`, so a verifier no longer needs the SDK. Consequences: `sdk.VerifyKASReceipt` is **removed** (its metadata carriage no longer exists — see [[CONTRACT-D1-KAS-RECEIPT]] 1.1); `VerifyRewrapReceipt` reads the typed proto field only; `FetchKASReceiptKey` takes a `context.Context` first argument; `WithReceiptVerification` moved to `sdk/options.go`; `ErrReceiptKeyIDMismatch` added, and the SDK sentinels are now aliases of the `hashchain` ones. Recorded under 1.0 rather than as a bump because the removed surface only ever shipped on this PoC branch and has no external consumers. | Replace `VerifyKASReceipt(envelope, ...)` with `VerifyRewrapReceipt(result, ...)`; pass a ctx to `FetchKASReceiptKey`. Verifiers outside the SDK should call `hashchain.VerifyReceipt` directly. |
+| 1.1 | 2026-07-30 | Adds `hashchain.VerifyEnvelope` to the verification surface: the same check as `VerifyReceipt`, taking the `hashchain.Envelope` struct that the new `hashchain.Signer` produces, so the verifying call directly mirrors the producing one (see [[CONTRACT-C1-LOGGING-KEY-MANAGER]] 1.2). `VerifyReceipt`, `VerifyRewrapReceipt`, `FetchKASReceiptKey`, `WithReceiptVerification`, every sentinel, and all verification behavior are unchanged. **[[CONTRACT-D1-KAS-RECEIPT]] is unchanged** — the wire schema is untouched, so previously produced receipts verify exactly as before. This entry also resolves the standing filename/version skew: the body was substantially rewritten under 1.0 in commit `c27b453f` while the filename stayed at 1.0. | None — purely additive. Existing callers of `VerifyReceipt` need no change. |

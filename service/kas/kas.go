@@ -1,4 +1,4 @@
-// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2
 // Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 
 package kas
@@ -79,21 +79,23 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 				var kmgrs []string
 
 				// Attestable PDP PoC: generate the ECDSA P-256 receipt signing
-				// key (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+				// key (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2
 				// / CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1). Fresh
 				// per startup, not persisted (PoC scope). A failure here is
 				// non-fatal: receipts are simply not produced.
 				receiptSigningKey, receiptSigningKeyID := setupReceiptSigningKey(srp.Logger)
-				p.ReceiptSigningKey = receiptSigningKey
-				p.ReceiptSigningKeyID = receiptSigningKeyID
 
 				// Attestable PDP PoC: resolve this KAS's public URL and the
 				// platform's public base URL once, so every receipt is
 				// self-contained — a holder can identify the issuing KAS (kas_url)
 				// and locate the well-known document publishing its verifying key
 				// (platform_endpoint). Best-effort; empty on failure.
-				receiptKASURLStr := receiptKASURL(srp, kasCfg)
-				receiptPlatformEndpointStr := receiptPlatformEndpoint(srp)
+				receiptSigner := newReceiptSigner(
+					receiptSigningKey,
+					receiptKASURL(srp, kasCfg),
+					receiptPlatformEndpoint(srp),
+					srp.Logger,
+				)
 
 				if kasCfg.Preview.KeyManagement {
 					srp.Logger.Info("preview feature: key management is enabled")
@@ -129,9 +131,9 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// path the receipt log is constructed as a log host. Receipts
 					// are still produced from the rewrap handler via ReceiptLog;
 					// per-manager Decrypt/DeriveKey interception is deferred here
-					// (see CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+					// (see CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2
 					// "Future evolution").
-					p.ReceiptLog = newReceiptLogHost(receiptSigningKey, receiptSigningKeyID, receiptKASURLStr, receiptPlatformEndpointStr, srp.Logger)
+					p.ReceiptLog = newReceiptLogHost(receiptSigner, srp.Logger)
 				} else {
 					// Set up both the legacy CryptoProvider and the new SecurityProvider
 					kasCfg.UpgradeMapToKeyring(srp.OTDF.CryptoProvider)
@@ -144,11 +146,11 @@ func NewRegistration() *serviceregistry.Service[kasconnect.AccessServiceHandler]
 					// Attestable PDP PoC: wrap the in-process manager with the
 					// LoggingKeyManager so rewrap-path Decrypt/DeriveKey calls are
 					// intercepted and the same instance hosts the receipt log
-					// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1).
+					// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2).
 					// When no signing key is available, the in-process manager is
 					// registered unwrapped so KAS still serves rewraps (without
 					// receipts).
-					registeredManager, logged := wrapWithReceiptLog(inProcessService, receiptSigningKey, receiptSigningKeyID, receiptKASURLStr, receiptPlatformEndpointStr, srp.Logger)
+					registeredManager, logged := wrapWithReceiptLog(inProcessService, receiptSigner, srp.Logger)
 					if logged != nil {
 						p.ReceiptLog = logged
 					}
@@ -209,27 +211,46 @@ func setupReceiptSigningKey(l *logger.Logger) (*ecdsa.PrivateKey, string) {
 	return key, kid
 }
 
-// newReceiptLogHost builds a log-host-only LoggingKeyManager (no inner manager)
-// for paths where receipts are produced from the rewrap handler but per-manager
-// interception is not wired. Returns nil when receipts are disabled (no signing
-// key), which leaves Provider.ReceiptLog nil and suppresses receipt generation.
-func newReceiptLogHost(key *ecdsa.PrivateKey, kid, kasURL, platformEndpoint string, l *logger.Logger) *trust.LoggingKeyManager {
+// newReceiptSigner builds the hash-chain signer that stamps and signs decision
+// receipts. It is best-effort and non-fatal, consistent with the PoC's rule that
+// the receipt path never fails a rewrap: on a nil key (receipts already
+// disabled) or a construction failure it returns nil, which leaves
+// Provider.ReceiptLog without a signer and suppresses receipt generation.
+func newReceiptSigner(key *ecdsa.PrivateKey, kasURL, platformEndpoint string, l *logger.Logger) *hashchain.Signer {
 	if key == nil {
 		return nil
 	}
-	return trust.NewLoggingKeyManager(nil, key, kid, kasURL, platformEndpoint, l)
+	signer, err := hashchain.NewSigner(key, kasURL, platformEndpoint)
+	if err != nil {
+		if l != nil {
+			l.Warn("attestable pdp: failed to construct receipt signer; receipts disabled", slog.Any("error", err))
+		}
+		return nil
+	}
+	return signer
 }
 
-// wrapWithReceiptLog wraps inner with a LoggingKeyManager when a signing key is
+// newReceiptLogHost builds a log-host-only LoggingKeyManager (no inner manager)
+// for paths where receipts are produced from the rewrap handler but per-manager
+// interception is not wired. Returns nil when receipts are disabled (no signer),
+// which leaves Provider.ReceiptLog nil and suppresses receipt generation.
+func newReceiptLogHost(signer *hashchain.Signer, l *logger.Logger) *trust.LoggingKeyManager {
+	if signer == nil {
+		return nil
+	}
+	return trust.NewLoggingKeyManager(nil, signer, l)
+}
+
+// wrapWithReceiptLog wraps inner with a LoggingKeyManager when a signer is
 // available, so rewrap-path Decrypt/DeriveKey calls are intercepted and the same
 // instance hosts the receipt log. It returns the manager to register and the
-// receipt log; when receipts are disabled (no signing key) it returns inner
-// unwrapped and a nil log.
-func wrapWithReceiptLog(inner trust.KeyManager, key *ecdsa.PrivateKey, kid, kasURL, platformEndpoint string, l *logger.Logger) (trust.KeyManager, *trust.LoggingKeyManager) {
-	if key == nil {
+// receipt log; when receipts are disabled (no signer) it returns inner unwrapped
+// and a nil log.
+func wrapWithReceiptLog(inner trust.KeyManager, signer *hashchain.Signer, l *logger.Logger) (trust.KeyManager, *trust.LoggingKeyManager) {
+	if signer == nil {
 		return inner, nil
 	}
-	logged := trust.NewLoggingKeyManager(inner, key, kid, kasURL, platformEndpoint, l)
+	logged := trust.NewLoggingKeyManager(inner, signer, l)
 	return logged, logged
 }
 
@@ -237,7 +258,7 @@ func wrapWithReceiptLog(inner trust.KeyManager, key *ecdsa.PrivateKey, kid, kasU
 // It is best-effort and non-fatal: on failure it logs and returns an empty
 // string so receipts are still produced (just without kas_url), consistent with
 // the PoC's rule that the receipt path never fails a rewrap
-// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1).
+// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2).
 func receiptKASURL(srp serviceregistry.RegistrationParams, kasCfg access.KASConfig) string {
 	kasURL, err := determineKASURL(srp, kasCfg)
 	if err != nil {
@@ -259,7 +280,7 @@ func receiptKASURL(srp serviceregistry.RegistrationParams, kasCfg access.KASConf
 // hostname it returns an empty string, so receipts are still produced (just
 // without platform_endpoint), consistent with the PoC's rule that the receipt
 // path never fails a rewrap
-// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1).
+// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2).
 func receiptPlatformEndpoint(srp serviceregistry.RegistrationParams) string {
 	if srp.OTDF == nil {
 		return ""

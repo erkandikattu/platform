@@ -35,14 +35,12 @@ func newReceiptProvider(t *testing.T) (*Provider, *ecdsa.PrivateKey) {
 	if err != nil {
 		t.Fatalf("gen key: %v", err)
 	}
-	kid, err := hashchain.KeyThumbprint(&key.PublicKey)
+	signer, err := hashchain.NewSigner(key, testKASURL, testPlatformEndpoint)
 	if err != nil {
-		t.Fatalf("thumbprint: %v", err)
+		t.Fatalf("new signer: %v", err)
 	}
 	p := &Provider{
-		ReceiptSigningKey:   key,
-		ReceiptSigningKeyID: kid,
-		ReceiptLog:          trust.NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil),
+		ReceiptLog: trust.NewLoggingKeyManager(nil, signer, nil),
 	}
 	return p, key
 }
@@ -233,11 +231,12 @@ func benchAddResults(b *testing.B, p *Provider) {
 // generation (two KAOs => two signed, chained receipts per iteration).
 func BenchmarkRewrapWithReceipt(b *testing.B) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	kid, _ := hashchain.KeyThumbprint(&key.PublicKey)
+	signer, err := hashchain.NewSigner(key, testKASURL, testPlatformEndpoint)
+	if err != nil {
+		b.Fatalf("new signer: %v", err)
+	}
 	p := &Provider{
-		ReceiptSigningKey:   key,
-		ReceiptSigningKeyID: kid,
-		ReceiptLog:          trust.NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil),
+		ReceiptLog: trust.NewLoggingKeyManager(nil, signer, nil),
 	}
 	benchAddResults(b, p)
 }

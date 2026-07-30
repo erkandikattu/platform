@@ -1,7 +1,7 @@
 package hashchain
 
 // Enforces the hard cross-repo invariant from
-// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1: the hashchain
+// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2: the hashchain
 // package must import ONLY the Go standard library. PoC 2 (Data Harbor) vendors
 // this package verbatim into a separate repository, so any platform-internal or
 // third-party import here would break that reuse. This test fails the build the

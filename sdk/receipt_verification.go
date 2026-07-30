@@ -1,4 +1,4 @@
-// CONTRACT:github.com/opentdf/platform:I1-VERIFY-KAS-RECEIPT.1.0
+// CONTRACT:github.com/opentdf/platform:I1-VERIFY-KAS-RECEIPT.1.1
 // Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 
 package sdk

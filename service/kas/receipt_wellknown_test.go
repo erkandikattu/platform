@@ -105,7 +105,11 @@ func TestPublishedWellKnownPEMVerifiesRealReceipt(t *testing.T) {
 		testKASURL           = "https://kas.example.com/kas"
 		testPlatformEndpoint = "https://platform.example.com"
 	)
-	log := trust.NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, err := hashchain.NewSigner(key, testKASURL, testPlatformEndpoint)
+	if err != nil {
+		t.Fatalf("new signer: %v", err)
+	}
+	log := trust.NewLoggingKeyManager(nil, signer, nil)
 	policyHash := hashchain.HashBase64URL([]byte(wellKnownTestPolicyBody))
 	env, err := log.AppendReceiptEnvelope(hashchain.OperationKASRewrap, policyHash, "maya@example.com", hashchain.DecisionPermit)
 	if err != nil {

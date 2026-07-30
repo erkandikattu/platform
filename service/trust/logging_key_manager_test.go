@@ -48,23 +48,25 @@ func (s *stubKeyManager) GenerateECSessionKey(_ context.Context, _ string) (Enca
 
 func (s *stubKeyManager) Close() { s.closeCalls++ }
 
-func newSigner(t *testing.T) (*ecdsa.PrivateKey, string) {
+// newTestSigner returns a signer over a fresh P-256 key, plus the key itself so
+// tests can verify with its public half.
+func newTestSigner(t *testing.T) (*hashchain.Signer, *ecdsa.PrivateKey) {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("gen key: %v", err)
 	}
-	kid, err := hashchain.KeyThumbprint(&k.PublicKey)
+	s, err := hashchain.NewSigner(k, testKASURL, testPlatformEndpoint)
 	if err != nil {
-		t.Fatalf("thumbprint: %v", err)
+		t.Fatalf("new signer: %v", err)
 	}
-	return k, kid
+	return s, k
 }
 
 func TestLoggingKeyManagerDelegates(t *testing.T) {
 	stub := &stubKeyManager{}
-	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(stub, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, _ := newTestSigner(t)
+	m := NewLoggingKeyManager(stub, signer, nil)
 
 	if m.Name() != "stub" {
 		t.Fatalf("expected delegated name, got %q", m.Name())
@@ -86,16 +88,31 @@ func TestLoggingKeyManagerDelegates(t *testing.T) {
 }
 
 func TestLoggingKeyManagerNilInner(t *testing.T) {
-	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, _ := newTestSigner(t)
+	m := NewLoggingKeyManager(nil, signer, nil)
 	if _, err := m.Decrypt(context.Background(), nil, nil, nil); !errors.Is(err, ErrNoInnerManager) {
 		t.Fatalf("expected ErrNoInnerManager, got %v", err)
 	}
 }
 
+// A nil signer disables receipts without disabling the manager: rewraps still
+// serve, AppendReceiptEnvelope just errors and the log stays empty.
+func TestLoggingKeyManagerNilSigner(t *testing.T) {
+	m := NewLoggingKeyManager(&stubKeyManager{}, nil, nil)
+	if _, err := m.AppendReceiptEnvelope(hashchain.OperationKASRewrap, "h", "u", hashchain.DecisionPermit); err == nil {
+		t.Fatal("expected an error when appending with no signer")
+	}
+	if entries := m.Entries(); entries != nil {
+		t.Fatalf("expected nil entries with no signer, got %d", len(entries))
+	}
+	if _, err := m.Decrypt(context.Background(), nil, nil, nil); err != nil {
+		t.Fatalf("decrypt should still delegate with no signer: %v", err)
+	}
+}
+
 func TestAppendReceiptChain(t *testing.T) {
-	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, _ := newTestSigner(t)
+	m := NewLoggingKeyManager(nil, signer, nil)
 
 	const n = 4
 	for i := range n {
@@ -124,8 +141,8 @@ func TestAppendReceiptChain(t *testing.T) {
 }
 
 func TestAppendReceiptConcurrent(t *testing.T) {
-	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, _ := newTestSigner(t)
+	m := NewLoggingKeyManager(nil, signer, nil)
 
 	const goroutines = 16
 	const perG = 32

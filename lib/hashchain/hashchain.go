@@ -1,4 +1,4 @@
-// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2
 // Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 //
 // Package hashchain provides the append-only, hash-chained, ECDSA-signed

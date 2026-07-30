@@ -41,8 +41,8 @@ func issue(t *testing.T, m *LoggingKeyManager, entityID, decision string) *kaspb
 }
 
 func TestReceiptEndToEndHappyPath(t *testing.T) {
-	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, key := newTestSigner(t)
+	m := NewLoggingKeyManager(nil, signer, nil)
 
 	result := issue(t, m, "user@example.com", hashchain.DecisionPermit)
 
@@ -50,7 +50,7 @@ func TestReceiptEndToEndHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected valid receipt, got %v", err)
 	}
-	if receipt.Decision != hashchain.DecisionPermit || receipt.KASKeyID != kid {
+	if receipt.Decision != hashchain.DecisionPermit || receipt.KASKeyID != signer.KeyID() {
 		t.Fatalf("unexpected receipt fields: %+v", receipt)
 	}
 	// Self-containment: the receipt alone tells a holder which service issued it
@@ -64,8 +64,8 @@ func TestReceiptEndToEndHappyPath(t *testing.T) {
 }
 
 func TestReceiptEndToEndPolicyMismatch(t *testing.T) {
-	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, key := newTestSigner(t)
+	m := NewLoggingKeyManager(nil, signer, nil)
 
 	result := issue(t, m, "user", hashchain.DecisionPermit)
 
@@ -76,9 +76,9 @@ func TestReceiptEndToEndPolicyMismatch(t *testing.T) {
 }
 
 func TestReceiptEndToEndWrongKeyIsTamper(t *testing.T) {
-	key, kid := newSigner(t)
-	other, _ := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, _ := newTestSigner(t)
+	_, other := newTestSigner(t)
+	m := NewLoggingKeyManager(nil, signer, nil)
 
 	result := issue(t, m, "user", hashchain.DecisionPermit)
 
@@ -87,24 +87,34 @@ func TestReceiptEndToEndWrongKeyIsTamper(t *testing.T) {
 	}
 }
 
-// A KAS that signs with one key but labels the receipt with another kid is
-// rejected even though the signature itself is valid — the kid a real KAS emits
-// is the thumbprint of its own signing key.
-func TestReceiptEndToEndKeyIDMismatch(t *testing.T) {
-	key, _ := newSigner(t)
-	_, otherKID := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, otherKID, testKASURL, testPlatformEndpoint, nil)
+// A receipt whose kas_key_id disagrees with the key that signed it is rejected
+// (ErrKeyIDMismatch). That state is unreachable through this producer by
+// construction: hashchain.NewSigner derives the kid from the signing key, so a
+// LoggingKeyManager cannot be built to misdeclare one. Assert the invariant
+// here; the rejection path itself is covered against hand-forged receipts in
+// lib/hashchain (TestVerifyReceiptKeyIDMismatch) and in the SDK.
+func TestReceiptEndToEndKeyIDIsAlwaysTheSigningKey(t *testing.T) {
+	signer, key := newTestSigner(t)
+	m := NewLoggingKeyManager(nil, signer, nil)
 
 	result := issue(t, m, "user", hashchain.DecisionPermit)
 
-	if _, err := otdf.VerifyRewrapReceipt(result, e2ePolicyBody, &key.PublicKey); !errors.Is(err, otdf.ErrReceiptKeyIDMismatch) {
-		t.Fatalf("expected ErrReceiptKeyIDMismatch, got %v", err)
+	receipt, err := otdf.VerifyRewrapReceipt(result, e2ePolicyBody, &key.PublicKey)
+	if err != nil {
+		t.Fatalf("expected valid receipt, got %v", err)
+	}
+	want, err := hashchain.KeyThumbprint(&key.PublicKey)
+	if err != nil {
+		t.Fatalf("thumbprint: %v", err)
+	}
+	if receipt.KASKeyID != want {
+		t.Fatalf("expected kas_key_id %q, got %q", want, receipt.KASKeyID)
 	}
 }
 
 func TestReceiptEndToEndDenyIsAttested(t *testing.T) {
-	key, kid := newSigner(t)
-	m := NewLoggingKeyManager(nil, key, kid, testKASURL, testPlatformEndpoint, nil)
+	signer, key := newTestSigner(t)
+	m := NewLoggingKeyManager(nil, signer, nil)
 
 	result := issue(t, m, "user", hashchain.DecisionDeny)
 

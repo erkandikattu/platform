@@ -1,11 +1,10 @@
-// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+// Implements: CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2
 // Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 
 package access
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -39,16 +38,14 @@ type Provider struct {
 	trace.Tracer
 
 	// Attestable PDP PoC
-	// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1,
+	// (CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2,
 	// CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1).
-	// ReceiptSigningKey signs decision receipts; ReceiptSigningKeyID is its
-	// published thumbprint. ReceiptLog is the per-KAS-instance append-only
-	// hash-chained log that produces the injected receipts. For PoC scope the
-	// signing key is generated fresh at startup and not persisted; production
-	// requires persistent, rotatable key storage.
-	ReceiptSigningKey   *ecdsa.PrivateKey
-	ReceiptSigningKeyID string
-	ReceiptLog          *trust.LoggingKeyManager
+	// ReceiptLog is the per-KAS-instance append-only hash-chained log that
+	// produces the injected receipts; it owns the signing key and its derived
+	// key ID via the underlying hashchain.Signer. For PoC scope the signing key
+	// is generated fresh at startup and not persisted; production requires
+	// persistent, rotatable key storage.
+	ReceiptLog *trust.LoggingKeyManager
 }
 
 type KASConfig struct {

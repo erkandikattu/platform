@@ -1,18 +1,13 @@
-// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1
+// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.2
 // Data model: CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1
 
 package trust
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"crypto/elliptic"
-	"encoding/base64"
 	"errors"
 	"log/slog"
-	"slices"
-	"sync"
-	"time"
 
 	"github.com/opentdf/platform/lib/hashchain"
 	"github.com/opentdf/platform/service/logger"
@@ -22,62 +17,47 @@ import (
 // LoggingKeyManager that was constructed as a log host only (nil inner).
 var ErrNoInnerManager = errors.New("trust: logging key manager has no inner key manager")
 
-// ReceiptEnvelope is a signed KAS decision receipt in structured form. Receipt
-// is base64url(canonical receipt JSON) and Signature is base64url(DER ECDSA
-// signature) — the same two fields carried by the typed proto
-// kas.KASReceiptEnvelope, which is the sole transport. See
+// ReceiptEnvelope is a signed KAS decision receipt in structured form: the same
+// two fields carried by the typed proto kas.KASReceiptEnvelope, which is the
+// sole transport. It is an alias of hashchain.Envelope so the service and any
+// out-of-tree verifier name one type. See
 // CONTRACT:github.com/opentdf/platform:D1-KAS-RECEIPT.1.1.
-type ReceiptEnvelope struct {
-	Receipt   string // base64url(receipt_json)
-	Signature string // base64url(DER ECDSA signature)
-}
+type ReceiptEnvelope = hashchain.Envelope
 
 // LoggingKeyManager wraps a trust.KeyManager and hosts the per-KAS-instance,
 // append-only, hash-chained receipt log used by the Attestable PDP PoC.
 //
 // The wrapper intercepts the rewrap-path crypto operations (Decrypt, DeriveKey)
 // and delegates them unchanged to the inner manager. Independently, it exposes
-// AppendReceipt, which the KAS rewrap handler calls per key-access-object to
-// obtain a signed, chained receipt envelope for injection into the response.
+// AppendReceiptEnvelope, which the KAS rewrap handler calls per
+// key-access-object to obtain a signed, chained receipt envelope for injection
+// into the response.
 //
-// The append-only log is an in-memory, mutex-protected slice. This is PoC scope
-// only; production requires a persistent append-only backend (see
-// CONTRACT:github.com/opentdf/platform:C1-LOGGING-KEY-MANAGER.1.1 "Future evolution").
+// Signing, chain state, and the log itself belong to the embedded
+// hashchain.Signer; this type adds only KeyManager delegation and platform
+// logging. Callers that need receipts without a KeyManager should use
+// hashchain.Signer directly.
 type LoggingKeyManager struct {
-	inner            KeyManager
-	signingKey       *ecdsa.PrivateKey
-	signingKeyID     string
-	kasURL           string
-	platformEndpoint string
-	logger           *logger.Logger
-
-	mu       sync.Mutex
-	log      []hashchain.Receipt
-	nextSeq  uint64
-	prevHash string
+	inner  KeyManager
+	signer *hashchain.Signer
+	logger *logger.Logger
 }
 
-// NewLoggingKeyManager constructs a LoggingKeyManager. inner may be nil to
-// create a log-host-only instance (used on paths where interception is not
-// wired but receipts are still produced from the rewrap handler); in that case
-// the KeyManager methods return ErrNoInnerManager.
+// NewLoggingKeyManager constructs a LoggingKeyManager over signer.
 //
-// kasURL is the KAS's own public endpoint, identifying the issuing service.
-// platformEndpoint is the public base URL of the platform hosting that KAS —
-// the origin serving GET /.well-known/opentdf-configuration, where the receipt
-// signing key is published. The two are distinct: kasURL may carry a path
-// (https://host/kas) while the well-known document is served from the platform
-// root, so a verifier resolving a key from a receipt needs platformEndpoint.
-// Either may be empty when unknown; receipts then omit the field but remain
-// verifiable.
-func NewLoggingKeyManager(inner KeyManager, signingKey *ecdsa.PrivateKey, signingKeyID, kasURL, platformEndpoint string, l *logger.Logger) *LoggingKeyManager {
+// inner may be nil to create a log-host-only instance (used on paths where
+// interception is not wired but receipts are still produced from the rewrap
+// handler); in that case the KeyManager methods return ErrNoInnerManager.
+//
+// signer may be nil to disable receipts entirely; AppendReceiptEnvelope then
+// returns an error and the KAS continues to serve rewraps without receipts. The
+// signer carries the signing key, its derived key ID, and the kas_url /
+// platform_endpoint stamped into each receipt — see hashchain.NewSigner.
+func NewLoggingKeyManager(inner KeyManager, signer *hashchain.Signer, l *logger.Logger) *LoggingKeyManager {
 	return &LoggingKeyManager{
-		inner:            inner,
-		signingKey:       signingKey,
-		signingKeyID:     signingKeyID,
-		kasURL:           kasURL,
-		platformEndpoint: platformEndpoint,
-		logger:           l,
+		inner:  inner,
+		signer: signer,
+		logger: l,
 	}
 }
 
@@ -134,54 +114,22 @@ func (m *LoggingKeyManager) Close() {
 }
 
 // AppendReceiptEnvelope builds the next chained receipt for a single decision,
-// signs it, appends it to the in-memory log, and returns the structured
-// envelope the rewrap handler attaches to the typed proto response field.
+// signs it, appends it to the log, and returns the structured envelope the
+// rewrap handler attaches to the typed proto response field.
 //
 // The sequence number and prev-entry-hash chain are maintained per
 // LoggingKeyManager instance (per-KAS-instance) across all decisions — not
-// per-KAO or per-request. The whole operation is performed under a single mutex
-// so concurrent callers receive unique, gap-free sequence numbers.
+// per-KAO or per-request — and concurrent callers receive unique, gap-free
+// sequence numbers. Both properties come from the underlying hashchain.Signer.
 func (m *LoggingKeyManager) AppendReceiptEnvelope(operationType, tdfPolicyHash, entityID, decision string) (ReceiptEnvelope, error) {
-	if m.signingKey == nil {
+	if m.signer == nil {
 		return ReceiptEnvelope{}, errors.New("trust: logging key manager has no signing key")
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	receipt := hashchain.Receipt{
-		OperationType:     operationType,
-		TDFPolicyHash:     tdfPolicyHash,
-		EntityID:          entityID,
-		Decision:          decision,
-		Timestamp:         time.Now().UTC().Format(time.RFC3339),
-		LogSequenceNumber: m.nextSeq,
-		PrevEntryHash:     m.prevHash,
-		KASKeyID:          m.signingKeyID,
-		KASURL:            m.kasURL,
-		PlatformEndpoint:  m.platformEndpoint,
-	}
-
-	receiptJSON, err := hashchain.MarshalReceipt(receipt)
+	env, receipt, err := m.signer.Sign(operationType, tdfPolicyHash, entityID, decision)
 	if err != nil {
 		return ReceiptEnvelope{}, err
 	}
-
-	sig, err := hashchain.SignReceipt(m.signingKey, receiptJSON)
-	if err != nil {
-		return ReceiptEnvelope{}, err
-	}
-
-	env := ReceiptEnvelope{
-		Receipt:   base64.RawURLEncoding.EncodeToString(receiptJSON),
-		Signature: sig,
-	}
-
-	// Commit to the log only after all fallible steps succeed, so a failure
-	// never advances the chain (leaving a gap the verifier would flag).
-	m.log = append(m.log, receipt)
-	m.nextSeq++
-	m.prevHash = hashchain.ComputeReceiptHash(receiptJSON)
 
 	if m.logger != nil {
 		m.logger.Debug("appended kas decision receipt",
@@ -194,9 +142,10 @@ func (m *LoggingKeyManager) AppendReceiptEnvelope(operationType, tdfPolicyHash, 
 }
 
 // Entries returns a defensive copy of the current receipt log, for tests and
-// inspection.
+// inspection. Returns nil when receipts are disabled (nil signer).
 func (m *LoggingKeyManager) Entries() []hashchain.Receipt {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.log)
+	if m.signer == nil {
+		return nil
+	}
+	return m.signer.Entries()
 }
